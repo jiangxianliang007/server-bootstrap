@@ -1,6 +1,6 @@
 # server-bootstrap
 
-Reusable Ansible roles for bootstrapping Linux servers. Roles currently manage **Prometheus node_exporter** and **Docker Engine**. Add future Nginx or other roles under `roles/`.
+Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Fail2Ban**.
 
 ## Requirements
 
@@ -167,3 +167,29 @@ To run selected roles together:
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --tags node_exporter,docker,nginx
 ```
+
+## Fail2Ban for SSH (Ubuntu 26.04+)
+
+Fail2Ban is opt-in. The role installs Ubuntu's `fail2ban` package, enables
+the `sshd` jail, and reads failed SSH logins from the systemd journal.
+The jail uses the aggressive SSH filter and bans an IP for 24 hours after
+three matched failures within three minutes.
+
+Enable it for selected hosts or an inventory group by setting
+`fail2ban_enabled=true`. For example:
+
+```ini
+[servers]
+server1 ansible_host=192.0.2.10 ansible_user=ubuntu fail2ban_enabled=true
+```
+
+Deploy and verify:
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags fail2ban
+sudo fail2ban-client status sshd
+```
+
+Use the role for hosts that need additional protection from repeated SSH
+authentication failures. For EC2, restrict SSH ingress in the security group
+where possible. Setting `fail2ban_enabled=false` skips the role on that host.
