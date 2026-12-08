@@ -26,7 +26,12 @@
     content: |
       [sshd]
       enabled = true
+      port = ssh
+      filter = sshd[mode=aggressive]
       backend = systemd
+      findtime = 3m
+      maxretry = 3
+      bantime = 24h
   notify: Reload Fail2Ban
 
 - name: Validate Fail2Ban configuration

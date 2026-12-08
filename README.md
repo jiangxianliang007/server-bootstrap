@@ -172,7 +172,8 @@ ansible-playbook -i inventory/hosts.ini site.yml --tags node_exporter,docker,ngi
 
 Fail2Ban is opt-in. The role installs Ubuntu's `fail2ban` package, enables
 the `sshd` jail, and reads failed SSH logins from the systemd journal.
-It uses the package defaults for retry limits and ban duration.
+The jail uses the aggressive SSH filter and bans an IP for 24 hours after
+three matched failures within three minutes.
 
 Enable it for selected hosts or an inventory group by setting
 `fail2ban_enabled=true`. For example:
