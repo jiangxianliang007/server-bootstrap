@@ -11,3 +11,7 @@
 
     - role: nginx
       tags: [nginx]
+
+    - role: fail2ban
+      when: fail2ban_enabled | bool
+      tags: [fail2ban]
