@@ -21,3 +21,6 @@
 
     - role: auditd
       tags: [never, auditd]
+
+    - role: security_check
+      tags: [never, security_check]

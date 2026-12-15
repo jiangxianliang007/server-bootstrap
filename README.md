@@ -9,6 +9,50 @@ Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheu
 - Linux x86_64 (amd64) or aarch64 (arm64) hosts using systemd
 - Outbound HTTPS access to GitHub Releases on target hosts
 
+## Read-only security checks (Ubuntu and Debian)
+
+Use `--tags security_check` to run only the checks. A normal bootstrap skips them. The role requires sudo and makes no configuration changes, installs no packages and restarts no services.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags security_check
+ansible-playbook -i inventory/hosts.ini site.yml --tags security_check
+```
+
+Each host reports `PASS`, `REVIEW` (policy mismatch) or `UNKNOWN` (insufficient information). Add `-e security_check_strict=true` to fail after printing the report if any item needs review or is unknown.
+
+| Check | Expected result |
+| --- | --- |
+| Direct root SSH login | `PermitRootLogin no`. Both `prohibit-password` and `without-password` still permit keys. |
+| SSH authentication | `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitEmptyPasswords no`, `PubkeyAuthentication yes` for the login user and `StrictModes yes` |
+| Local firewall | UFW reports active. Review external firewalls, nftables or other controls separately. |
+| Monitoring | auditd and Fail2Ban services are active. Review audit rules and enabled jails separately. |
+| Automatic upgrades | apt-daily-upgrade.timer is active and APT periodic unattended upgrades are configured. Check update logs separately for successful installation. |
+
+The role reads on-disk OpenSSH settings with `sshd -T` and evaluates `Match` rules for root and the SSH user with `-C`. It uses the current SSH connection when available. Override the account and client source IP with `-e security_check_user=deploy -e security_check_client_ip=192.0.2.5`. Without a source IP, the report flags missing context and uses 192.0.2.1 for a sample. The host field uses the client IP. Other users, DNS names, addresses, daemon flags and pending reloads can produce different results.
+
+Review keyboard-interactive authentication carefully if you use MFA. Before changing SSH policy, confirm that a separate non-root key login with sudo works and keep a recovery session open.
+
+### Extended checks and multi-host reports
+
+| Area | What to review |
+| --- | --- |
+| Accounts | Local UID 0 accounts, empty password status and listed members of the sudo and docker groups. Confirm membership against your own policy. Group listings omit primary membership and direct sudoers grants. |
+| Permissions | File type, root ownership and mode of passwd, group, shadow, gshadow, sudoers and sshd_config. Group-readable shadow files must belong to root or shadow. |
+| TCP listeners | Wildcard IPv4 and IPv6 listeners on `security_check_ports` (2375, 3306, 5432, 6379, 8220, 9090, 9200 and 27017). Check firewall and cloud rules separately. Specific interface bindings are outside this check. |
+| Docker | Running containers on the local Docker socket. Review privileged mode, host networking, root or default users, Docker socket and selected sensitive host mounts, wildcard port publishing and unlimited json-file logs. Findings show short container IDs. Set `security_check_docker=false` on hosts without Docker to skip container inspection. |
+| Updates | Upgrade candidates labelled `-security` in cached APT metadata and the reboot-required marker. Stale indexes and superseding updates can hide pending fixes. The role does not refresh indexes. |
+
+To save reports on the Ansible controller, use a dedicated directory:
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags security_check \\
+  -e "security_check_report_dir=$PWD/security-reports"
+```
+
+For a single server, replace `-i inventory/hosts.ini` with `-i '192.0.2.10,' -u ubuntu`. Open `security.html` for the per-host totals and findings or process `security.json` keyed by inventory hostname. Both files use mode `0600` and are replaced on each run. Keep reports private because they include account names and infrastructure details.
+
+Reports are optional and skipped in Ansible check mode. With the default linear strategy, they are written before strict-mode enforcement if at least one host completes collection. Hosts without results are marked unavailable. An entirely unreachable inventory cannot produce a fresh report.
+
 ## Layout
 
 ```text

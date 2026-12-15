@@ -1,0 +1,9 @@
+---
+security_check_strict: false
+security_check_user: "{{ ansible_user | default(ansible_ssh_user | default('')) }}"
+# Override when sudo strips SSH_CONNECTION or to test a specific Match Address.
+security_check_client_ip: ""
+security_check_ports: [2375, 3306, 5432, 6379, 8220, 9090, 9200, 27017]
+security_check_docker: true
+# Optional dedicated directory on the Ansible controller.
+security_check_report_dir: ""
