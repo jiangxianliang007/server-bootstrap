@@ -1,0 +1,41 @@
+---
+- name: Validate account definitions before making changes
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z_][a-z0-9_-]{0,31}\Z')
+      - item.name not in ['root', 'nobody']
+      - item.keys() | difference(['name', 'groups', 'shell', 'comment']) | length == 0
+      - item.groups | default([]) is sequence and item.groups | default([]) is not string
+      - item.groups | default([]) | reject('match', '^[a-z_][a-z0-9_-]*\Z') | list | length == 0
+      - item.shell is undefined or item.shell is match('^/[a-zA-Z0-9_./-]+\Z')
+    quiet: true
+  loop: "{{ managed_users }}"
+
+- name: Check existing accounts
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ item.name }}"
+    fail_key: false
+  register: managed_accounts
+  loop: "{{ managed_users }}"
+
+- name: Refuse to modify system accounts
+  ansible.builtin.assert:
+    that: entry is none or entry[1] | int >= 1000
+    quiet: true
+  vars:
+    entry: "{{ item.ansible_facts.getent_passwd[item.item.name] }}"
+  loop: "{{ managed_accounts.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Create users and append only requested supplementary groups
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    state: present
+    create_home: true
+    groups: "{{ item.groups | default(omit, true) }}"
+    append: "{{ item.groups | default([]) | length > 0 }}"
+    shell: "{{ item.shell | default(omit) }}"
+    comment: "{{ item.comment | default(omit) }}"
+  loop: "{{ managed_users }}"

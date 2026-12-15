@@ -9,6 +9,69 @@ Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheu
 - Linux x86_64 (amd64) or aarch64 (arm64) hosts using systemd
 - Outbound HTTPS access to GitHub Releases on target hosts
 
+## Users and SSH public keys
+
+Use `--tags users,ssh_keys` for account setup or either tag independently. Both roles are opt-in and their lists default to empty. Only key management needs the `ansible.posix` collection on the controller and `ssh-keygen` on the target.
+
+```bash
+ansible-galaxy collection install -r requirements.yml
+```
+
+Store host-specific variables outside this public repository, for example in `../server-config/access.yml`. Supply a single OpenSSH public key per item. Keep private keys on the controller.
+
+```yaml
+managed_users:
+  - name: deploy
+    shell: /bin/bash
+    # groups: [sudo]  # optional, only for trusted administrators
+managed_ssh_keys:
+  - user: deploy
+    key: "{{ lookup('file', '/opt/ops/keys/deploy.pub') }}"
+    state: present
+```
+
+Preview first. Remove `--check` to apply. If the account is new, check mode validates its public key and defers the file update until the real run.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags users,ssh_keys \
+  -e @../server-config/access.yml --check
+```
+
+The users role creates home directories and appends requested groups, which must already exist. It leaves passwords and unspecified shells, group memberships and accounts alone. It does not configure passwordless sudo. Both roles reject root, nobody and existing UIDs below 1000.
+
+To rotate a key, add the new one first and verify a fresh login. In a separate run from another administrator account, use `--tags ssh_keys` with the old public key and `state: absent`. Removing keys from the current connection account is blocked. Unlisted keys stay in place. Adding an existing fingerprint preserves its restrictions. Use standard home directories and regular authorized_keys files. Review unreadable or invalid key files before proceeding.
+
+## Read-only host health checks
+
+Run one snapshot with no application installation or configuration changes. An untagged play skips the checks.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags health_check \
+  -e "health_check_report_dir=$PWD/health-reports"
+```
+
+For a fleet, use `-i inventory/hosts.ini` and optionally `--limit GROUP`. The controller writes `health.json` and `health.html` (mode 0600) when a report directory is set outside check mode. Choose a new directory to retain older runs. Use `health_check_strict=true` to fail after reporting REVIEW or UNKNOWN. Use `--tags health_check,security_check` for additional SSH, firewall and cached security update checks. The security reports use their own `security_check_report_dir`.
+
+Default checks cover one-second CPU utilization, one-minute load per CPU, memory, swap, disk and inode usage, cumulative network errors, failed systemd units, time synchronization, recent journal errors, kernel OOM events and the reboot marker. Journal retention limits visibility. Raw messages stay on the server. Docker inspection runs when the local socket exists. Stopped containers and nonzero lifetime restart counts warrant review, including completed jobs.
+
+Example overrides for a host with a separate data mount, Docker, Nginx and a local certificate:
+
+```yaml
+health_check_mounts: ['/', '/data']
+health_check_services: [nginx.service, vector.service, docker.service]
+health_check_docker: true  # auto, true or false
+health_check_nginx: true   # runs nginx -t under nginx_prefix
+health_check_certificates: [/etc/letsencrypt/live/example.org/fullchain.pem]
+health_check_cert_days: 30
+health_check_cpu_percent: 90
+health_check_memory_percent: 90
+health_check_swap_percent: 80
+health_check_disk_percent: 85
+health_check_inode_percent: 85
+```
+
+Only the root mount is checked by default. Service names, Nginx testing and certificate files are opt-in. Certificate checks evaluate the first local certificate's expiry only. They do not verify the endpoint, chain or hostname.
+
 ## Read-only security checks (Ubuntu and Debian)
 
 Use `--tags security_check` to run only the checks. A normal bootstrap skips them. The role requires sudo and makes no configuration changes, installs no packages and restarts no services.

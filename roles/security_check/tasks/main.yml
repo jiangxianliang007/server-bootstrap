@@ -17,36 +17,11 @@
     client_ip: "{{ security_check_client_ip }}"
   register: security_check_result
 
-- name: Show security report for this host
-  ansible.builtin.debug:
-    var: security_check_result.report
-
-- name: Summarize checks
-  ansible.builtin.debug:
-    var: security_check_result.summary
-
-- name: Write combined reports on the control machine
-  when: security_check_report_dir | length > 0 and not ansible_check_mode
-  run_once: true
-  delegate_to: localhost
-  become: false
-  block:
-    - name: Create the report directory
-      ansible.builtin.file:
-        path: "{{ security_check_report_dir }}"
-        state: directory
-
-    - name: Save JSON and HTML before enforcing strict mode
-      ansible.builtin.template:
-        src: "security.{{ item }}.j2"
-        dest: "{{ security_check_report_dir }}/security.{{ item }}"
-        mode: "0600"
-      loop: [json, html]
-      diff: false
-
-- name: Require passing checks in strict mode
-  ansible.builtin.assert:
-    that: security_check_result.findings | length == 0
-    fail_msg: "{{ security_check_result.findings }}"
-    quiet: true
-  when: security_check_strict | bool
+- name: Report security checks
+  ansible.builtin.include_role:
+    name: check_report
+  vars:
+    check_type: security
+    check_result: "{{ security_check_result }}"
+    check_report_dir: "{{ security_check_report_dir }}"
+    check_strict: "{{ security_check_strict }}"

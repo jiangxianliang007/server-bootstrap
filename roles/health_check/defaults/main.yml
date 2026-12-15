@@ -1,0 +1,14 @@
+---
+health_check_strict: false
+health_check_report_dir: ""
+health_check_mounts: ['/']
+health_check_services: []
+health_check_certificates: []
+health_check_docker: auto
+health_check_nginx: false
+health_check_cpu_percent: 90
+health_check_memory_percent: 90
+health_check_swap_percent: 80
+health_check_disk_percent: 85
+health_check_inode_percent: 85
+health_check_cert_days: 30

@@ -11,6 +11,9 @@ Work from the repository root. Read `site.yml`, the relevant README section and 
 
 | User goal | Tags and extra variables |
 | --- | --- |
+| Create accounts or append group membership | `users` with a private `managed_users` list. Preview changes, especially sudo and docker membership. |
+| Install or rotate public keys | `ssh_keys` with `managed_ssh_keys` and the collection in requirements.yml. Add first, verify a fresh login, then remove the old public key only when requested from a different admin account. |
+| Inspect health | `health_check` with a private `health_check_report_dir`. Select expected mounts, service units and certificates. Review failed services, thresholds, missing metrics and container restarts. |
 | Inspect or explain security findings | `security_check`. Use a private absolute `security_check_report_dir` for new reports. For an existing report, read the JSON directly. |
 | Harden SSH | `security_hardening` with only the requested `security_disable_root_login`, `security_disable_password_login` or `security_enforce_ssh_limits` set to true |
 | Tighten account files or enable unattended updates | `security_hardening` with `security_fix_file_permissions=true` or `security_enable_auto_updates=true` |

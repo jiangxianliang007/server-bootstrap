@@ -1,0 +1,55 @@
+---
+- name: Look up the target account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ public_key.user }}"
+    fail_key: false
+
+- name: Require an existing non-system user or a pending account in check mode
+  ansible.builtin.assert:
+    that: >-
+      (account is not none and account[1] | int >= 1000) or
+      (account is none and ansible_check_mode and public_key.user in
+       (managed_users | default([]) | map(attribute='name') | list))
+    quiet: true
+  vars:
+    account: "{{ ansible_facts.getent_passwd[public_key.user] }}"
+
+- name: Check SSH paths without following symbolic links
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd[public_key.user][4] }}/{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: ['.ssh', '.ssh/authorized_keys']
+  register: ssh_key_paths
+  failed_when: >-
+    ssh_key_paths.stat.exists and
+    (ssh_key_paths.stat.islnk or
+     (item == '.ssh' and not ssh_key_paths.stat.isdir) or
+     (item != '.ssh' and not ssh_key_paths.stat.isreg))
+  when: ansible_facts.getent_passwd[public_key.user] is not none
+
+- name: Check existing key fingerprints including restricted keys
+  ansible.builtin.command:
+    argv: [ssh-keygen, -l, -f, "{{ ansible_facts.getent_passwd[public_key.user][4] }}/.ssh/authorized_keys"]
+  register: ssh_existing
+  changed_when: false
+  check_mode: false
+  when:
+    - ansible_facts.getent_passwd[public_key.user] is not none
+    - ssh_key_paths.results[1].stat.size | default(0) > 0
+
+- name: Update the selected authorized key
+  ansible.posix.authorized_key:
+    user: "{{ public_key.user }}"
+    key: "{{ public_key.key }}"
+    state: "{{ public_key.state | default('present') }}"
+    exclusive: false
+  when:
+    - ansible_facts.getent_passwd[public_key.user] is not none
+    - public_key.state | default('present') == 'absent' or fingerprint not in (ssh_existing.stdout | default(''))
+  vars:
+    fingerprint: "{{ ssh_keys_validated.results[key_index].stdout.split()[1] }}"
+  diff: false
+  no_log: true

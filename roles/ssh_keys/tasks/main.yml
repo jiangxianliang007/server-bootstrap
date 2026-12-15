@@ -1,0 +1,4 @@
+---
+- name: Manage explicitly selected SSH keys
+  ansible.builtin.include_tasks: keys.yml
+  when: managed_ssh_keys | length > 0

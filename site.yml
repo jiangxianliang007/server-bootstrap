@@ -3,6 +3,12 @@
   hosts: all
   become: true
   roles:
+    - role: users
+      tags: [never, users]
+
+    - role: ssh_keys
+      tags: [never, ssh_keys]
+
     - role: node_exporter
       tags: [node_exporter]
 
@@ -27,3 +33,6 @@
 
     - role: security_check
       tags: [never, security_check]
+
+    - role: health_check
+      tags: [never, health_check]
