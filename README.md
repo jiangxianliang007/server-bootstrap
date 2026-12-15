@@ -68,6 +68,33 @@ reports/
 
 Timestamped directories use mode `0700` and files use `0600`. Keep reports private and manage retention on the controller. The default `reports/` path is ignored by Git. Save custom directories outside the repository or ignore them too.
 
+### Color and detail levels
+
+The console and self-contained HTML use the same risk ordering. Open `reports/latest/security.html` or `reports/latest/health.html` locally. Search by host or IP, filter issues, expand passed checks or SSH fingerprints, and switch themes. Counts follow the visible rows. The default view expands issues first.
+
+| Mode | Console and HTML |
+| --- | --- |
+| `summary` (default) | Combine identical SSH settings, show differing contexts together and summarize passing file permissions. Keep failing files separate. |
+| `issues` | Show HIGH, WARN and UNKNOWN only. |
+| `full` | Keep each original check and SSH context separate. |
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags security_check -e security_report_mode=issues
+ansible-playbook -i inventory/hosts.ini site.yml --tags health_check,security_check -e report_mode=full
+```
+
+`report_mode` applies to both checks. Override either with `security_report_mode` or `health_report_mode`. The controller uses Ansible's terminal color settings. Icons and text labels remain when ANSI colors are disabled.
+
+| Label | Interpretation |
+| --- | --- |
+| 🔴 HIGH | Priority reviews such as unexpected accepted logins, UID 0 anomalies, privileged containers or OOM events |
+| 🟡 WARN | Other REVIEW items requiring operator judgment |
+| ⚪ UNKNOWN | Missing evidence or an unconfigured policy |
+| 🔵 INFO | Passing SSH activity counters |
+| 🟢 PASS | Other passing checks |
+
+Display levels help prioritize investigation. The JSON keeps all original `report` and `summary` entries and adds a `severity` map keyed by original check name. Strict mode still evaluates every original REVIEW or UNKNOWN. Review reports privately, including issues-only HTML and full fingerprint details.
+
 ## Read-only host health checks
 
 Run one snapshot with no application installation or configuration changes. An untagged play skips the checks.

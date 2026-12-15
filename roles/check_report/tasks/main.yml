@@ -1,11 +1,9 @@
 ---
-- name: Show check report for this host
-  ansible.builtin.debug:
-    var: check_result.report
-
-- name: Summarize checks
-  ansible.builtin.debug:
-    var: check_result.summary
+- name: Show inspection results in risk order
+  show_inspection:
+    rows: "{{ (check_result.report | bootstrap_report_view(inspection_mode)).rows }}"
+    kind: "{{ check_type }}"
+    mode: "{{ inspection_mode }}"
 
 - name: Write combined reports on the control machine
   when: report_save | bool and not ansible_check_mode
