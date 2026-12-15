@@ -1,0 +1,75 @@
+---
+- name: Check audit rule architecture
+  ansible.builtin.assert:
+    that: ansible_facts['architecture'] in ['x86_64', 'aarch64']
+
+- name: Look up local home directories for SSH key watches
+  ansible.builtin.getent:
+    database: passwd
+    service: files
+  when: auditd_audit_ssh | bool
+
+- name: Collect standard authorized_keys paths
+  ansible.builtin.set_fact:
+    auditd_key_paths: >-
+      {{ ansible_facts.getent_passwd.values() | map(attribute=4)
+         | select('match', '^(/root|/home/[a-zA-Z0-9_.-]+)$')
+         | unique | sort | map('regex_replace', '$', '/.ssh/authorized_keys') | list }}
+  when: auditd_audit_ssh | bool
+
+- name: Reject unsafe audit rule paths
+  ansible.builtin.assert:
+    that:
+      - item.1 is match('^/[a-zA-Z0-9_./-]+\Z')
+      - "'..' not in item.1.split('/')"
+    quiet: true
+  loop: "{{ auditd_watch_groups | selectattr('enabled') | list | subelements('paths') }}"
+  loop_control:
+    label: "{{ item.1 }}"
+
+- name: Check which audit targets exist
+  ansible.builtin.stat:
+    path: "{{ item.1 }}"
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  loop: "{{ auditd_watch_groups | selectattr('enabled') | list | subelements('paths') }}"
+  loop_control:
+    label: "{{ item.1 }}"
+  register: auditd_targets
+
+- name: Read kernel audit status
+  ansible.builtin.command: auditctl -s
+  register: auditd_status
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Detect immutable audit policy
+  ansible.builtin.set_fact:
+    auditd_locked: >-
+      {{ auditd_status.stdout_lines | default([]) | select('match', '^enabled[ \t]+2$') | list | length > 0 }}
+
+- name: Write the server audit rules unless the kernel policy is locked
+  ansible.builtin.template:
+    src: server-bootstrap.rules.j2
+    dest: /etc/audit/rules.d/50-server-bootstrap.rules
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  check_mode: "{{ ansible_check_mode or auditd_locked }}"
+  register: auditd_rules
+
+- name: Apply updated audit policy
+  when:
+    - not ansible_check_mode
+    - auditd_rules.changed or auditd_force_reload | bool
+  block:
+    - name: Report locked audit policy
+      ansible.builtin.assert:
+        that: not auditd_locked
+        fail_msg: Audit policy is immutable. No rules were written. Schedule a maintenance window to update it.
+
+    - name: Load all persistent rule files without restarting auditd
+      ansible.builtin.command: augenrules --load
+      changed_when: true

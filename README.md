@@ -250,7 +250,29 @@ For hosts in an inventory, run:
 ansible-playbook -i inventory/hosts.ini site.yml --tags auditd
 ```
 
-The role uses the distribution defaults on first install and leaves existing configuration and audit rules in place. It does not add custom rules or restart a running daemon. Check the service, kernel audit status and active rules on the target host:
+### Audit rules
+
+On x86_64 and aarch64 the role manages `/etc/audit/rules.d/50-server-bootstrap.rules`. Pass `-e auditd_manage_rules=false` for installation only. This leaves any previously installed rules in place.
+
+The following switches default to true. Each group records writes and attribute changes to existing files and directories. Missing targets and symlinks are skipped. Run the role again after installing applications or adding SSH keys.
+
+| Switch | Audit key | Targets |
+| --- | --- | --- |
+| `auditd_audit_identity` | `identity` | passwd, shadow, group and gshadow |
+| `auditd_audit_ssh` | `ssh_config`, `ssh_keys` | /etc/ssh and local authorized_keys under /root and /home/USER/.ssh |
+| `auditd_audit_sudo` | `sudo_config` | sudoers and sudoers.d |
+| `auditd_audit_cron` | `cron` | System crontab, cron directories and spool |
+| `auditd_audit_systemd` | `systemd` | /etc/systemd/system |
+| `auditd_audit_docker` | `docker_config` | /etc/docker |
+| `auditd_audit_nginx` | `nginx_config` | conf under nginx_prefix |
+| `auditd_audit_vector` | `vector_config` | vector.yaml under vector_dir |
+| `auditd_audit_config` | `audit_config` | /etc/audit |
+
+Command auditing is off by default. Set `auditd_audit_privileged_commands=true` for execve and execveat with effective UID 0 and a login UID of at least 1000 (excluding unset). Setting `auditd_audit_all_commands=true` takes precedence and records these system calls for all users, including services. Arguments can contain secrets and logs can grow quickly. Shell builtins do not necessarily execute a program.
+
+Changes trigger `augenrules --load` without restarting auditd. Review existing policy before deployment. This reloads all persistent rule files and a distribution `-D` directive can clear runtime-only rules. A locked kernel policy blocks changes. After fixing a load failure, retry with `-e auditd_force_reload=true`.
+
+Check the service and active rules on the target host. Use `sudo ausearch -k identity -ts today -i` to inspect account changes.
 
 ```bash
 systemctl is-enabled auditd

@@ -1,0 +1,46 @@
+---
+auditd_manage_rules: true
+auditd_audit_identity: true
+auditd_audit_ssh: true
+auditd_audit_sudo: true
+auditd_audit_cron: true
+auditd_audit_systemd: true
+auditd_audit_docker: true
+auditd_audit_nginx: true
+auditd_audit_vector: true
+auditd_audit_config: true
+auditd_audit_privileged_commands: false
+auditd_audit_all_commands: false
+auditd_force_reload: false
+
+auditd_watch_groups:
+  - key: identity
+    enabled: "{{ auditd_audit_identity | bool }}"
+    paths: [/etc/passwd, /etc/shadow, /etc/group, /etc/gshadow]
+  - key: ssh_config
+    enabled: "{{ auditd_audit_ssh | bool }}"
+    paths: [/etc/ssh]
+  - key: ssh_keys
+    enabled: "{{ auditd_audit_ssh | bool }}"
+    paths: "{{ auditd_key_paths | default([]) }}"
+  - key: sudo_config
+    enabled: "{{ auditd_audit_sudo | bool }}"
+    paths: [/etc/sudoers, /etc/sudoers.d]
+  - key: cron
+    enabled: "{{ auditd_audit_cron | bool }}"
+    paths: [/etc/crontab, /etc/cron.d, /etc/cron.hourly, /etc/cron.daily, /etc/cron.weekly, /etc/cron.monthly, /var/spool/cron]
+  - key: systemd
+    enabled: "{{ auditd_audit_systemd | bool }}"
+    paths: [/etc/systemd/system]
+  - key: docker_config
+    enabled: "{{ auditd_audit_docker | bool }}"
+    paths: [/etc/docker]
+  - key: nginx_config
+    enabled: "{{ auditd_audit_nginx | bool }}"
+    paths: ["{{ nginx_prefix | default('/usr/local/nginx') }}/conf"]
+  - key: vector_config
+    enabled: "{{ auditd_audit_vector | bool }}"
+    paths: ["{{ vector_dir | default('/home/ckb/vector') }}/vector.yaml"]
+  - key: audit_config
+    enabled: "{{ auditd_audit_config | bool }}"
+    paths: [/etc/audit]
