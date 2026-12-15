@@ -1,0 +1,30 @@
+---
+- name: Validate auditd target platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: This auditd role requires a Debian-based host with systemd.
+
+- name: Install auditd from the distribution repository
+  ansible.builtin.apt:
+    name: auditd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable and start auditd
+  ansible.builtin.systemd_service:
+    name: auditd.service
+    enabled: true
+    state: started
+
+# systemd can skip startup when the host lacks audit capabilities.
+- name: Verify auditd is running
+  ansible.builtin.command: systemctl is-active auditd.service
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Manage server audit rules
+  ansible.builtin.import_tasks: rules.yml
+  when: auditd_manage_rules | bool

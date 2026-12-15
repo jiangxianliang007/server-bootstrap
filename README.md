@@ -1,6 +1,6 @@
 # server-bootstrap
 
-Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Vector** and **Fail2Ban**.
+Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Vector**, **Fail2Ban**, and **auditd**.
 
 ## Requirements
 
@@ -233,3 +233,50 @@ sudo fail2ban-client status sshd
 Use the role for hosts that need additional protection from repeated SSH
 authentication failures. For EC2, restrict SSH ingress in the security group
 where possible. Setting `fail2ban_enabled=false` skips the role on that host.
+
+## auditd (Ubuntu and Debian with systemd)
+
+Use `--tags auditd` to install the distribution's Linux audit daemon, enable it at boot and verify that it is running. The target host needs kernel audit support. A normal playbook run skips this role.
+
+For one server, replace the IP and SSH user and keep the trailing comma.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags auditd
+```
+
+For hosts in an inventory, run:
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags auditd
+```
+
+### Audit rules
+
+On x86_64 and aarch64 the role manages `/etc/audit/rules.d/50-server-bootstrap.rules`. Pass `-e auditd_manage_rules=false` for installation only. This leaves any previously installed rules in place.
+
+The following switches default to true. Each group records writes and attribute changes to existing files and directories. Missing targets and symlinks are skipped. Run the role again after installing applications or adding SSH keys.
+
+| Switch | Audit key | Targets |
+| --- | --- | --- |
+| `auditd_audit_identity` | `identity` | passwd, shadow, group and gshadow |
+| `auditd_audit_ssh` | `ssh_config`, `ssh_keys` | /etc/ssh and local authorized_keys under /root and /home/USER/.ssh |
+| `auditd_audit_sudo` | `sudo_config` | sudoers and sudoers.d |
+| `auditd_audit_cron` | `cron` | System crontab, cron directories and spool |
+| `auditd_audit_systemd` | `systemd` | /etc/systemd/system |
+| `auditd_audit_docker` | `docker_config` | /etc/docker |
+| `auditd_audit_nginx` | `nginx_config` | conf under nginx_prefix |
+| `auditd_audit_vector` | `vector_config` | vector.yaml under vector_dir |
+| `auditd_audit_config` | `audit_config` | /etc/audit |
+
+Command auditing is off by default. Set `auditd_audit_privileged_commands=true` for execve and execveat with effective UID 0 and a login UID of at least 1000 (excluding unset). Setting `auditd_audit_all_commands=true` takes precedence and records these system calls for all users, including services. Arguments can contain secrets and logs can grow quickly. Shell builtins do not necessarily execute a program.
+
+Changes trigger `augenrules --load` without restarting auditd. Review existing policy before deployment. This reloads all persistent rule files and a distribution `-D` directive can clear runtime-only rules. A locked kernel policy blocks changes. After fixing a load failure, retry with `-e auditd_force_reload=true`.
+
+Check the service and active rules on the target host. Use `sudo ausearch -k identity -ts today -i` to inspect account changes.
+
+```bash
+systemctl is-enabled auditd
+systemctl is-active auditd
+sudo auditctl -s
+sudo auditctl -l
+```

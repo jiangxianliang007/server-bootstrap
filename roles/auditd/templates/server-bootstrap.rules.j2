@@ -1,0 +1,11 @@
+# Managed by server-bootstrap. Global audit settings belong to the host.
+{% for arch in (['b64', 'b32'] if ansible_facts['architecture'] == 'x86_64' else ['b64']) %}
+{% for target in auditd_targets.results if target.stat.isdir | default(false) or target.stat.isreg | default(false) %}
+-a always,exit -F arch={{ arch }} -F {{ 'dir' if target.stat.isdir else 'path' }}={{ target.item.1 }} -F perm=wa -k {{ target.item.0.key }}
+{% endfor %}
+{% if auditd_audit_all_commands | bool %}
+-a always,exit -F arch={{ arch }} -S execve,execveat -k commands
+{% elif auditd_audit_privileged_commands | bool %}
+-a always,exit -F arch={{ arch }} -S execve,execveat -F euid=0 -F auid>=1000 -F auid!=unset -k privileged_commands
+{% endif %}
+{% endfor %}

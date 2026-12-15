@@ -1,0 +1,47 @@
+---
+# Run with ansible-playbook -i localhost, tests/auditd.yml
+- name: Test audit rules without touching the host audit policy
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../roles/auditd/defaults/main.yml
+  vars:
+    auditd_targets:
+      results:
+        - item: [{key: identity}, /etc/passwd]
+          stat: {isreg: true, isdir: false}
+        - item: [{key: ssh_config}, /etc/ssh]
+          stat: {isreg: false, isdir: true}
+        - item: [{key: docker_config}, /etc/docker]
+          stat: {exists: false}
+    rules: "{{ lookup('template', '../roles/auditd/templates/server-bootstrap.rules.j2') }}"
+  tasks:
+    - name: Check default file and directory rules on x86_64
+      vars:
+        ansible_facts: {architecture: x86_64}
+      ansible.builtin.assert:
+        that:
+          - "'arch=b64 -F path=/etc/passwd -F perm=wa -k identity' in rules"
+          - "'arch=b32 -F dir=/etc/ssh -F perm=wa -k ssh_config' in rules"
+          - "'docker_config' not in rules"
+          - "'execve' not in rules"
+          - "'-D' not in rules"
+
+    - name: Check privileged execution filters on aarch64
+      vars:
+        ansible_facts: {architecture: aarch64}
+        auditd_audit_privileged_commands: true
+      ansible.builtin.assert:
+        that:
+          - "'arch=b32' not in rules"
+          - "'-S execve,execveat -F euid=0 -F auid>=1000 -F auid!=unset' in rules"
+
+    - name: Check full execution auditing takes precedence
+      vars:
+        ansible_facts: {architecture: aarch64}
+        auditd_audit_privileged_commands: true
+        auditd_audit_all_commands: true
+      ansible.builtin.assert:
+        that:
+          - "'-S execve,execveat -k commands' in rules"
+          - "'privileged_commands' not in rules"
