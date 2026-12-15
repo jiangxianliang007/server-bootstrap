@@ -11,6 +11,8 @@
 - name: Read SSH policy and local security controls
   server_security_check:
     connection: "{{ security_check_connection.stdout | default('') }}"
+    ports: "{{ security_check_ports }}"
+    docker: "{{ security_check_docker }}"
     login_user: "{{ security_check_user }}"
     client_ip: "{{ security_check_client_ip }}"
   register: security_check_result
@@ -18,6 +20,29 @@
 - name: Show security report for this host
   ansible.builtin.debug:
     var: security_check_result.report
+
+- name: Summarize checks
+  ansible.builtin.debug:
+    var: security_check_result.summary
+
+- name: Write combined reports on the control machine
+  when: security_check_report_dir | length > 0 and not ansible_check_mode
+  run_once: true
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Create the report directory
+      ansible.builtin.file:
+        path: "{{ security_check_report_dir }}"
+        state: directory
+
+    - name: Save JSON and HTML before enforcing strict mode
+      ansible.builtin.template:
+        src: "security.{{ item }}.j2"
+        dest: "{{ security_check_report_dir }}/security.{{ item }}"
+        mode: "0600"
+      loop: [json, html]
+      diff: false
 
 - name: Require passing checks in strict mode
   ansible.builtin.assert:
