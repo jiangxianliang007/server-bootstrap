@@ -24,3 +24,7 @@
   ansible.builtin.command: systemctl is-active auditd.service
   changed_when: false
   when: not ansible_check_mode
+
+- name: Manage server audit rules
+  ansible.builtin.import_tasks: rules.yml
+  when: auditd_manage_rules | bool
