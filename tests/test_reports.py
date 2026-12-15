@@ -19,7 +19,7 @@ class Reports(unittest.TestCase):
   gather_facts: false
   vars:
     sample:
-      report: {sample: "PASS: ok"}
+      report: {sample: "PASS: <example>"}
       summary: {PASS: 1, REVIEW: 0, UNKNOWN: 0}
       findings: []
   tasks:
@@ -57,7 +57,13 @@ class Reports(unittest.TestCase):
                 path = first / f'{kind}.{ext}'
                 self.assertIn(str(path), output)
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(set(json.loads((first / f'{kind}.json').read_text())), {'one', 'two'})
+            hosts = json.loads((first / f'{kind}.json').read_text())
+            self.assertEqual(set(hosts), {'one', 'two'})
+            self.assertEqual(hosts['one']['severity']['sample'], 'PASS')
+            self.assertEqual(hosts['one']['report']['sample'], 'PASS: <example>')
+            html = (first / f'{kind}.html').read_text()
+            self.assertIn('&lt;example&gt;', html)
+            self.assertNotIn('<example>', html)
         self.play(kinds=['health'])
         self.assertNotEqual(first, latest.resolve())
         self.assertTrue((first / 'security.html').exists())
@@ -65,7 +71,9 @@ class Reports(unittest.TestCase):
         self.assertTrue((latest / 'health.html').exists())
 
     def test_custom_and_legacy_paths(self):
-        self.play(kinds=['security'], report_dir='custom')
+        self.play(kinds=['security'], report_dir='custom', security_report_mode='issues')
+        self.assertNotIn('&lt;example&gt;', (self.root / 'custom/latest/security.html').read_text())
+        self.assertIn('PASS: <example>', (self.root / 'custom/latest/security.json').read_text())
         self.assertTrue((self.root / 'custom/latest/security.json').exists())
         self.play(kinds=['security'], legacy='direct')
         self.assertTrue((self.root / 'direct/security.json').exists())

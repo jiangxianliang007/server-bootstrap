@@ -1,32 +1,164 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Server {{ check_type }} report</title>
+<meta name="color-scheme" content="light dark">
+<title>Server {{ check_type | e }} report</title>
 <style>
-body{font:16px/1.5 system-ui;color:#182d43;background:#f4f7fa;margin:3rem auto;padding:0 1rem;max-width:72rem}
-section{background:white;border:1px solid #dce4ee;border-radius:12px;padding:1.5rem;margin:1.5rem 0}
-h2{margin:0}table{border-collapse:collapse;width:100%;text-align:left}
-td,th{padding:.55rem;border-bottom:1px solid #e8edf3;overflow-wrap:anywhere}
-.PASS{color:#146344}.REVIEW{color:#a43b18}.UNKNOWN{color:#615092}
+:root{color-scheme:light;--bg:#f4f6fa;--paper:white;--ink:#16253b;--muted:#566880;--line:#dce3eb;--brand:#254ec9;--high:#bf253b;--warn:#925200;--unknown:#596679;--info:#185bc7;--pass:#08714e}
+:root.dark{color-scheme:dark;--bg:#0e1420;--paper:#171f2e;--ink:#edf3ff;--muted:#afbed4;--line:#303e55;--brand:#95b7ff;--high:#ff8c9d;--warn:#ffce69;--unknown:#bcc6d8;--info:#87b5ff;--pass:#57e1ac}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1150px;margin:auto;padding:32px 24px 60px}
+header,nav,.bar,.heading,.tools,.host-title{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.bar,.host-title{justify-content:space-between}
+header{padding-bottom:18px;border-bottom:1px solid var(--line)}
+strong,h1,h2{letter-spacing:-.03em}
+h1{font-size:clamp(26px,4vw,38px);margin:24px 0 2px}
+h2{margin:0;font-size:20px;overflow-wrap:anywhere}
+p{margin:0;color:var(--muted)}
+small,.tip{font-size:13px;color:var(--muted)}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:9px 13px}
+button,summary,label{cursor:pointer}
+button:hover,button:focus-visible,input:focus{outline:2px solid var(--brand)}
+input[type=checkbox]{accent-color:var(--brand)}
+.brand{font-weight:750;letter-spacing:.08em;font-size:12px;color:var(--brand)}
+.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:24px 0}
+.card,article{background:var(--paper);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.card{padding:15px 20px}
+.card b{font-size:32px;display:block;font-variant-numeric:tabular-nums}
+.HIGH{--tone:var(--high)}.WARN{--tone:var(--warn)}.UNKNOWN{--tone:var(--unknown)}.INFO{--tone:var(--info)}.PASS{--tone:var(--pass)}
+.level{display:inline-flex;align-items:center;gap:7px;font-size:12px;letter-spacing:.045em;color:var(--tone);font-weight:750}
+.level:before{content:'';height:9px;width:9px;border-radius:50%;background:currentColor}
+.bar{margin:25px 0 12px}
+article{margin:16px 0}
+.host-title{padding:20px 22px}
+.band{border-top:1px solid var(--line)}
+summary{padding:12px 22px}
+.band>summary{background:color-mix(in srgb,var(--tone) 6%,var(--paper));color:var(--tone)}
+.band>summary small{margin-left:9px}
+.row{display:grid;grid-template-columns:145px minmax(0,1fr) minmax(0,1.4fr);gap:12px;padding:15px 22px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.row b{font-weight:600}
+.row summary,td summary{padding:0;color:var(--brand)}
+.tip{display:block;margin-top:5px}
+.scroll{overflow:auto}
+table{width:100%;text-align:left;border-collapse:collapse}
+th,td{border-top:1px solid var(--line);padding:12px 18px;vertical-align:top;font-size:14px}
+th{color:var(--muted);font-weight:500;font-size:12px}
+code{overflow-wrap:anywhere}
+footer{font-size:13px;color:var(--muted);margin-top:22px}
+[hidden]{display:none!important}
+@media(max-width:740px){
+ main{padding:20px 12px}.cards{gap:6px;grid-template-columns:repeat(3,1fr)}.card{padding:10px}
+ .row{grid-template-columns:1fr;gap:4px;padding:14px}.host-title,summary{padding:14px}
+ .tools,input[type=search]{width:100%}.card b{font-size:26px}
+}
 </style>
-<h1>Server {{ check_type }} report</h1>
-<p>{{ ansible_play_hosts_all | length }} hosts &middot; Local checks only. {% if check_type == 'security' %}Verify firewall reachability and APT index freshness separately.{% else %}Snapshot of local host metrics and selected services.{% endif %}</p>
+</head>
+<body>
+{% set levels = ['HIGH','WARN','UNKNOWN','INFO','PASS'] %}
+<main>
+<header>
+<div class="heading"><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="var(--brand)" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="28" height="26" rx="7"/><path d="M6 16h5l3-7 4 14 3-7h5"/></svg><span class="brand">SERVER BOOTSTRAP</span></div>
+<nav><small>{{ now(fmt='%Y-%m-%d %H:%M:%S', utc=true) }} UTC</small><button id="theme" type="button">Dark mode</button></nav>
+</header>
+<h1>{{ check_type | capitalize | e }} report</h1>
+<p>{{ ansible_play_hosts_all | length }} host{{ "s" if ansible_play_hosts_all | length != 1 else "" }} &middot; {{ inspection_mode | e }} view &middot; Counts reflect displayed checks after grouping.</p>
+<div class="cards" aria-live="polite">
+{% for level in levels %}
+<div class="card {{ level }}"><span class="level">{{ level }}</span><b id="total-{{ level }}">–</b></div>
+{% endfor %}
+</div>
+<div class="bar">
+<div class="tools"><input id="search" type="search" placeholder="Search host or IP" aria-label="Search host or IP">
+{% if inspection_mode != 'issues' %}<label><input type="checkbox" id="issues"> Issues only</label>{% endif %}
+</div>
+<button id="toggle" type="button">Expand all</button>
+</div>
+<p id="empty" hidden>No matching hosts or findings.</p>
 {% for host in ansible_play_hosts_all | sort %}
 {% set result = hostvars[host][check_type ~ '_check_result'] | default({}) %}
-<section><h2>{{ host | e }}</h2>
-{% if result.report is defined %}
-<p>{% for state in ['REVIEW', 'UNKNOWN', 'PASS'] %}<strong class="{{ state }}">{{ state }} {{ result.summary[state] }}</strong> &nbsp; {% endfor %}</p>
-<table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>
-{% for state in ['REVIEW', 'UNKNOWN', 'PASS'] %}
-{% for name, value in result.report | dictsort if value.startswith(state + ':') %}
-<tr><td>{{ name | e }}</td><td class="{{ state }}">{{ value | e }}</td></tr>
-{% endfor %}
-{% endfor %}
-</tbody></table>
-{% else %}
-<p class="UNKNOWN">No report available</p>
+{% set address = hostvars[host].ansible_host | default(host) %}
+{% set data = result.report | default({'Collection': 'UNKNOWN: No report available'}) %}
+{% set rows = (data | bootstrap_report_view(inspection_mode)).rows %}
+<article data-host="{{ host | e }} {{ address | e }}">
+<div class="host-title"><h2>{{ host | e }}{% if address != host %} <small>{{ address | e }}</small>{% endif %}</h2>
+<small>{{ rows | length }} checks in this view</small></div>
+{% if not rows %}<div class="host-title">No issues in this view.</div>{% endif %}
+{% for level in levels %}
+{% set group = rows | selectattr('level', 'equalto', level) | list %}
+{% if group %}
+<details class="band {{ level }}" data-level="{{ level }}" data-count="{{ group | length }}"{% if level in ['HIGH','WARN','UNKNOWN'] %} open{% endif %}>
+<summary><span class="level">{{ level }}</span><small>{{ group | length }} check{{ "s" if group | length != 1 else "" }}</small></summary>
+{% for row in group if not row.login %}
+<div class="row"><small>{{ row.group | e }}</small><b>{{ row.name | e }}</b>
+<div>{{ row.text | e }}
+{% if row.details %}
+<details{% if row.text == 'Settings differ' %} open{% endif %}><summary>View details</summary>
+{% for detail in row.details %}<div>{{ detail | e }}</div>{% endfor %}
+</details>
 {% endif %}
-</section>
+{% if row.tip %}<span class="tip">{{ row.tip | e }}</span>{% endif %}
+</div></div>
 {% endfor %}
+{% set logins = group | selectattr('login') | list %}
+{% if logins %}
+<div class="scroll"><table>
+<thead><tr><th>User</th><th>Source IP</th><th>Method</th><th>SSH fingerprint</th><th>Activity (24h)</th></tr></thead>
+<tbody>
+{% for row in logins %}
+<tr><td>{{ row.login.user | e }}</td><td>{{ row.login.address | e }}</td><td>{{ row.login.method | e }}</td>
+<td>{% if row.login.short != row.login.fingerprint %}<details><summary><code>{{ row.login.short | e }}</code></summary><code>{{ row.login.fingerprint | e }}</code></details>{% else %}{{ row.login.short | e }}{% endif %}</td>
+<td>{{ row.text | e }}{% if row.tip %}<span class="tip">{{ row.tip | e }}</span>{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+</details>
+{% endif %}
+{% endfor %}
+</article>
+{% endfor %}
+<footer>Local snapshot &middot; View the accompanying JSON for original results and strict-mode statuses.</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const hosts = [...document.querySelectorAll('article')];
+const search = byId('search'), issues = byId('issues'), toggle = byId('toggle');
+function refresh() {
+  const totals = {HIGH:0, WARN:0, UNKNOWN:0, INFO:0, PASS:0};
+  const term = search.value.trim().toLowerCase();
+  for (const host of hosts) {
+    const match = host.dataset.host.toLowerCase().includes(term);
+    let count = 0;
+    for (const group of host.querySelectorAll('.band')) {
+      const status = group.dataset.level;
+      group.hidden = !!issues?.checked && ['PASS','INFO'].includes(status);
+      if (match && !group.hidden) {
+        totals[status] += Number(group.dataset.count);
+        count += Number(group.dataset.count);
+      }
+    }
+    host.hidden = !match || (!!issues?.checked && !count);
+    host.querySelector('.host-title > small').textContent = count + ' checks in this view';
+  }
+  for (const [key, n] of Object.entries(totals)) byId('total-' + key).textContent = n;
+  byId('empty').hidden = hosts.some(host => !host.hidden);
+}
+search.oninput = refresh;
+if (issues) issues.onchange = refresh;
+toggle.onclick = () => {
+  const expand = toggle.textContent === 'Expand all';
+  document.querySelectorAll('details').forEach(group => group.open = expand);
+  toggle.textContent = expand ? 'Collapse all' : 'Expand all';
+};
+function theme(dark) {
+  document.documentElement.classList.toggle('dark', dark);
+  byId('theme').textContent = dark ? 'Light mode' : 'Dark mode';
+}
+byId('theme').onclick = () => theme(!document.documentElement.classList.contains('dark'));
+theme(matchMedia('(prefers-color-scheme: dark)').matches);
+refresh();
+</script>
+</body>
 </html>
