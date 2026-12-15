@@ -1,6 +1,6 @@
 # server-bootstrap
 
-Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Fail2Ban**.
+Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Vector** and **Fail2Ban**.
 
 ## Requirements
 
@@ -183,6 +183,29 @@ To run selected roles together:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --tags node_exporter,docker,nginx
+```
+
+## Vector (Linux with systemd and glibc)
+
+Run the optional Vector role explicitly with `--tags vector`. A plain playbook run skips it. To install on one server without creating `hosts.ini`, replace the IP and SSH username and keep the trailing comma.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags vector
+```
+
+With an inventory, run `ansible-playbook -i inventory/hosts.ini site.yml --tags vector`. Use `--tags docker,vector` to install Docker first on supported Ubuntu hosts.
+
+The role verifies the SHA256 of the official Vector 0.64.0 archive for x86_64 or aarch64. It installs a missing binary at `/home/ckb/vector/vector` and preserves existing binaries and `vector.yaml` files. It creates a non-login account if `ckb` is missing. Override `vector_user`, `vector_group` or `vector_dir` to change the defaults.
+
+The role validates the configuration, manages `/etc/systemd/system/vector.service` and enables it at boot. The service runs as `ckb:ckb` with the supplementary `docker` group and restarts after five seconds on exit. Docker socket access grants root-equivalent privileges. Use a trusted service account.
+
+The starter config sends only Vector's internal logs to the local journal. To collect container logs, configure the sources and sinks in `/home/ckb/vector/vector.yaml`. After editing, validate and restart on the server:
+
+```bash
+sudo runuser -u ckb -g ckb -G docker -- /home/ckb/vector/vector validate --no-environment /home/ckb/vector/vector.yaml &&
+  sudo systemctl restart vector
+systemctl status vector
+sudo journalctl -u vector -n 30 --no-pager
 ```
 
 ## Fail2Ban for SSH (Ubuntu 26.04+)

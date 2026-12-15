@@ -1,0 +1,10 @@
+data_dir: "{{ vector_dir }}/data"
+sources:
+  vector_logs:
+    type: internal_logs
+sinks:
+  journal:
+    type: console
+    inputs: [vector_logs]
+    encoding:
+      codec: json
