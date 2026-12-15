@@ -1,0 +1,6 @@
+---
+security_disable_root_login: false
+security_disable_password_login: false
+security_enforce_ssh_limits: false
+security_fix_file_permissions: false
+security_enable_auto_updates: false

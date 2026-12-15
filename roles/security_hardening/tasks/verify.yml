@@ -1,0 +1,29 @@
+---
+- name: Read the effective SSH policy for the administrator and root
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/sshd
+      - -T
+      - -C
+      - "user={{ item }},host={{ conn[0] }},addr={{ conn[0] }},laddr={{ conn[2] }},lport={{ conn[3] }}"
+  vars:
+    conn: "{{ hardening_probe.stdout_lines[3].split() }}"
+  loop: ["{{ hardening_user }}", root]
+  register: hardening_effective
+  changed_when: false
+  check_mode: false
+
+- name: Reject ignored or overridden settings
+  ansible.builtin.assert:
+    that:
+      - not security_disable_root_login | bool or item.item != 'root' or 'permitrootlogin no' in item.stdout_lines
+      - not security_disable_password_login | bool or 'passwordauthentication no' in item.stdout_lines
+      - not security_disable_password_login | bool or 'kbdinteractiveauthentication no' in item.stdout_lines
+      - not security_disable_password_login | bool or 'permitemptypasswords no' in item.stdout_lines
+      - not security_enforce_ssh_limits | bool or 'maxauthtries 3' in item.stdout_lines
+      - not security_enforce_ssh_limits | bool or 'logingracetime 60' in item.stdout_lines
+    fail_msg: Check sshd_config Include order, Match overrides and login policy.
+    quiet: true
+  loop: "{{ hardening_effective.results }}"
+  loop_control:
+    label: "{{ item.item }}"

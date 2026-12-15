@@ -53,6 +53,40 @@ For a single server, replace `-i inventory/hosts.ini` with `-i '192.0.2.10,' -u 
 
 Reports are optional and skipped in Ansible check mode. With the default linear strategy, they are written before strict-mode enforcement if at least one host completes collection. Hosts without results are marked unavailable. An entirely unreachable inventory cannot produce a fresh report.
 
+## Optional security hardening
+
+Run `--tags security_hardening` on Ubuntu or Debian with systemd. Each switch defaults to false. Omitted switches leave previous settings in place. Use one host at a time for SSH changes.
+
+| Set to true | Effect |
+| --- | --- |
+| `security_disable_root_login` | Set `PermitRootLogin no` for SSH. The local root account remains available. |
+| `security_disable_password_login` | Disable password, keyboard-interactive and empty-password SSH authentication. Review MFA dependencies first. |
+| `security_enforce_ssh_limits` | Set MaxAuthTries to 3 and LoginGraceTime to 60 seconds. |
+| `security_fix_file_permissions` | Restore root ownership and standard groups on passwd, group, shadow and gshadow. Remove excess permissions without adding read bits. |
+| `security_enable_auto_updates` | Install unattended-upgrades and enable daily APT timers. Existing origin and reboot policies apply. |
+
+Keep a recovery console and an existing session open. Use a non-root SSH account with a trusted host key, working public-key login and non-interactive sudo. The controller must reach the same host via OpenSSH without Ansible-specific proxy arguments. Use an SSH agent, SSH config or inventory key file. The server must include `/etc/ssh/sshd_config.d/*.conf` and have an active `ssh.service`.
+
+Preview, apply and verify separately. Replace the example IP and account.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags security_hardening \
+  -e security_disable_root_login=true -e security_disable_password_login=true --check --diff
+
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags security_hardening \
+  -e security_disable_root_login=true -e security_disable_password_login=true
+
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags security_check
+```
+
+SSH preview performs a fresh login and sudo check. Applying a change backs up the selected `00-server-bootstrap-*.conf` snippets under `/var/backups/server-bootstrap-ssh/` and arms a five-minute systemd rollback timer. The role checks syntax and effective settings for root and the administrator from the probe address, reloads SSH, then verifies another independent login before committing. Failures trigger restoration. If the controller disconnects, the host timer handles recovery. The transient timer cannot survive a reboot. Check other Match contexts separately. The SSH transaction covers only the managed SSH snippets.
+
+## Codex operations skill
+
+Open the repository in Codex and invoke [`$server-ops`](.agents/skills/server-ops/SKILL.md) from the repository root. The skill guides Codex in selecting tags, checking target scope and verifying results. Ansible executes the playbook on the designated hosts. No agent installation is required on the servers.
+
+Example request: `$server-ops Run a read-only security check for the staging inventory group, save reports and explain the findings.`
+
 ## Layout
 
 ```text

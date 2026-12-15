@@ -22,5 +22,8 @@
     - role: auditd
       tags: [never, auditd]
 
+    - role: security_hardening
+      tags: [never, security_hardening]
+
     - role: security_check
       tags: [never, security_check]
