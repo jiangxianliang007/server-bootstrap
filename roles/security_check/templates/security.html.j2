@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server security report</title>
+<style>
+body{font:16px/1.5 system-ui;color:#182d43;background:#f4f7fa;margin:3rem auto;padding:0 1rem;max-width:72rem}
+section{background:white;border:1px solid #dce4ee;border-radius:12px;padding:1.5rem;margin:1.5rem 0}
+h2{margin:0}table{border-collapse:collapse;width:100%;text-align:left}
+td,th{padding:.55rem;border-bottom:1px solid #e8edf3;overflow-wrap:anywhere}
+.PASS{color:#146344}.REVIEW{color:#a43b18}.UNKNOWN{color:#615092}
+</style>
+<h1>Server security report</h1>
+<p>{{ ansible_play_hosts_all | length }} hosts &middot; Local checks only. Verify firewall reachability and APT index freshness separately.</p>
+{% for host in ansible_play_hosts_all | sort %}
+{% set result = hostvars[host].security_check_result | default({}) %}
+<section><h2>{{ host | e }}</h2>
+{% if result.report is defined %}
+<p>{% for state in ['REVIEW', 'UNKNOWN', 'PASS'] %}<strong class="{{ state }}">{{ state }} {{ result.summary[state] }}</strong> &nbsp; {% endfor %}</p>
+<table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>
+{% for state in ['REVIEW', 'UNKNOWN', 'PASS'] %}
+{% for name, value in result.report | dictsort if value.startswith(state + ':') %}
+<tr><td>{{ name | e }}</td><td class="{{ state }}">{{ value | e }}</td></tr>
+{% endfor %}
+{% endfor %}
+</tbody></table>
+{% else %}
+<p class="UNKNOWN">No report available</p>
+{% endif %}
+</section>
+{% endfor %}
+</html>
