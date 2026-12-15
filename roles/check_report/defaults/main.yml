@@ -1,0 +1,3 @@
+---
+report_dir: "{{ playbook_dir }}/reports"
+report_save: true

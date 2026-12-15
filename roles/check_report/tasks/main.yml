@@ -8,23 +8,56 @@
     var: check_result.summary
 
 - name: Write combined reports on the control machine
-  when: check_report_dir | length > 0 and not ansible_check_mode
+  when: report_save | bool and not ansible_check_mode
+  vars:
+    use_history: "{{ check_report_dir | length == 0 }}"
+    history_root: "{{ [playbook_dir, report_dir] | path_join | realpath }}"
+    output_dir: >-
+      {{ (history_root ~ '/' ~ bootstrap_report_stamp) if use_history
+         else ([playbook_dir, check_report_dir] | path_join | realpath) }}
   run_once: true
   delegate_to: localhost
   become: false
   block:
+    # Share one timestamp across hosts and both calls to this role.
+    - name: Set the report timestamp once per run
+      ansible.builtin.set_fact:
+        bootstrap_report_stamp: "{{ now(fmt='%Y-%m-%d_%H-%M-%S_%f') }}"
+      when: use_history and bootstrap_report_stamp is not defined
+
     - name: Create the report directory
       ansible.builtin.file:
-        path: "{{ check_report_dir }}"
+        path: "{{ output_dir }}"
         state: directory
+        mode: "{{ '0700' if use_history else omit }}"
 
     - name: Save JSON and HTML before enforcing strict mode
       ansible.builtin.template:
         src: "report.{{ item }}.j2"
-        dest: "{{ check_report_dir }}/{{ check_type }}.{{ item }}"
+        dest: "{{ output_dir }}/{{ check_type }}.{{ item }}"
         mode: "0600"
       loop: [json, html]
       diff: false
+
+    - name: Point latest to the current run after both files are saved
+      ansible.builtin.file:
+        src: "{{ bootstrap_report_stamp }}"
+        dest: "{{ history_root }}/latest"
+        state: link
+        follow: false
+      when: use_history
+
+    - name: Show saved report paths on the controller
+      ansible.builtin.debug:
+        msg:
+          - "{{ output_dir }}/{{ check_type }}.html"
+          - "{{ output_dir }}/{{ check_type }}.json"
+
+- name: Explain why reports were not saved
+  ansible.builtin.debug:
+    msg: "Console only ({{ 'check mode' if ansible_check_mode else 'report_save=false' }})"
+  run_once: true
+  when: ansible_check_mode or not report_save | bool
 
 - name: Require passing checks in strict mode
   ansible.builtin.assert:

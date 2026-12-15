@@ -41,18 +41,42 @@ The users role creates home directories and appends requested groups, which must
 
 To rotate a key, add the new one first and verify a fresh login. In a separate run from another administrator account, use `--tags ssh_keys` with the old public key and `state: absent`. Removing keys from the current connection account is blocked. Unlisted keys stay in place. Adding an existing fingerprint preserves its restrictions. Use standard home directories and regular authorized_keys files. Review unreadable or invalid key files before proceeding.
 
+## Automatic inspection reports
+
+Run either check or both. No output arguments are required.
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags security_check,health_check
+ls -l reports/latest/
+```
+
+The controller creates a timestamped directory next to `site.yml` for each run and prints the absolute file paths. The timestamp uses controller time with microseconds. Both checks share one directory. A single check saves only its own pair. The `latest` symlink points to the newest saved run, so a health-only run does not show stale security results.
+
+```text
+reports/
+├── 2026-12-15_06-30-00_123456/
+│   ├── health.html
+│   ├── health.json
+│   ├── security.html
+│   └── security.json
+└── latest -> 2026-12-15_06-30-00_123456/
+```
+
+- Set `-e "report_dir=$PWD/private-reports"` to relocate the shared history directory.
+- For compatibility, non-empty `security_check_report_dir` and `health_check_report_dir` take precedence for their respective checks. Each writes directly to the specified directory, replacing same-named files without creating a timestamp or updating `latest`.
+- Use `-e report_save=false` for console output only. Ansible `--check` also skips file writes. Neither updates `latest`.
+
+Timestamped directories use mode `0700` and files use `0600`. Keep reports private and manage retention on the controller. The default `reports/` path is ignored by Git. Save custom directories outside the repository or ignore them too.
+
 ## Read-only host health checks
 
 Run one snapshot with no application installation or configuration changes. An untagged play skips the checks.
 
 ```bash
-ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags health_check \
-  -e "health_check_report_dir=$PWD/health-reports"
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags health_check
 ```
 
-For a fleet, use `-i inventory/hosts.ini` and optionally `--limit GROUP`. The controller writes `health.json` and `health.html` (mode 0600) when a report directory is set outside check mode. Choose a new directory to retain older runs. Use `health_check_strict=true` to fail after reporting REVIEW or UNKNOWN. Use `--tags health_check,security_check` for additional SSH, firewall and cached security update checks. The security reports use their own `security_check_report_dir`.
-
-Default checks cover one-second CPU utilization, one-minute load per CPU, memory, swap, disk and inode usage, cumulative network errors, failed systemd units, time synchronization, recent journal errors, kernel OOM events and the reboot marker. Journal retention limits visibility. Raw messages stay on the server. Docker inspection runs when the local socket exists. Stopped containers and nonzero lifetime restart counts warrant review, including completed jobs.
+For a fleet, use `-i inventory/hosts.ini` and optionally `--limit GROUP`. Use `health_check_strict=true` to fail after reporting REVIEW or UNKNOWN. Use `--tags health_check,security_check` for additional SSH, firewall and cached security update checks.
 
 Example overrides for a host with a separate data mount, Docker, Nginx and a local certificate:
 
@@ -101,9 +125,7 @@ Run both reports from the controller with an optional private policy file:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --tags health_check,security_check \
-  -e @../server-config/ssh-policy.yml \
-  -e "security_check_report_dir=$PWD/security-reports" \
-  -e "health_check_report_dir=$PWD/health-reports"
+  -e @../server-config/ssh-policy.yml
 ```
 
 Example private variables (replace the documentation address and use a verified key):
@@ -132,16 +154,7 @@ The checks do not enforce an allowlist, ban addresses or reboot hosts. Keep cons
 | Docker | Running containers on the local Docker socket. Review privileged mode, host networking, root or default users, Docker socket and selected sensitive host mounts, wildcard port publishing and unlimited json-file logs. Findings show short container IDs. Set `security_check_docker=false` on hosts without Docker to skip container inspection. |
 | Updates | Upgrade candidates labelled `-security` in cached APT metadata and the reboot-required marker. Stale indexes and superseding updates can hide pending fixes. The role does not refresh indexes. |
 
-To save reports on the Ansible controller, use a dedicated directory:
-
-```bash
-ansible-playbook -i inventory/hosts.ini site.yml --tags security_check \\
-  -e "security_check_report_dir=$PWD/security-reports"
-```
-
-For a single server, replace `-i inventory/hosts.ini` with `-i '192.0.2.10,' -u ubuntu`. Open `security.html` for the per-host totals and findings or process `security.json` keyed by inventory hostname. Both files use mode `0600` and are replaced on each run. Keep reports private because they include account names and infrastructure details.
-
-Reports are optional and skipped in Ansible check mode. With the default linear strategy, they are written before strict-mode enforcement if at least one host completes collection. Hosts without results are marked unavailable. An entirely unreachable inventory cannot produce a fresh report.
+Open `reports/latest/security.html` for per-host totals and findings or process `security.json` keyed by inventory hostname. With the default linear strategy, they are written before strict-mode enforcement if at least one host completes collection. Hosts without results are marked unavailable. An entirely unreachable inventory cannot produce a fresh report.
 
 ## Optional security hardening
 
