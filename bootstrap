@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Read-only Ansible inspections and offline report history."""
+import argparse
+import json
+from datetime import datetime
+from ipaddress import ip_address
+from pathlib import Path
+import subprocess
+import sys
+
+from scripts.history import compare, history, read
+
+ROOT = Path(__file__).resolve().parent
+KINDS = ('security', 'health')
+
+
+def show(root, kinds, args, stamp=None):
+    results = {}
+    for kind in kinds:
+        paths = history(root, kind)
+        if stamp:
+            paths = [p for p in paths if p.parent.name <= stamp]
+            if not paths or paths[-1].parent.name != stamp:
+                print(f'{kind}: 本次未找到历史报告，检查是否关闭保存或指定了独立目录', file=sys.stderr)
+                continue
+        if not paths:
+            continue
+        latest = paths[-1]
+        item = results[kind] = dict(current=str(latest))
+        if args.command == 'report':
+            if latest.with_suffix('.html').is_file():
+                item['html'] = str(latest.with_suffix('.html'))
+        elif len(paths) >= 2:
+            item['previous'] = str(paths[-2])
+            item['changes'] = list(compare(read(paths[-2]), read(latest), args.issues))
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    else:
+        for kind, item in results.items():
+            print(kind, item['current'])
+            if args.command == 'report':
+                print(item.get('html', '未找到 HTML'))
+                continue
+            if 'previous' not in item:
+                print('暂无上一次同类报告')
+                continue
+            print('对比', item['previous'])
+            rows = item['changes']
+            if stamp:
+                # Ansible has just printed ongoing findings.
+                rows = [row for row in rows if row['state'] != 'ONGOING']
+            for row in rows:
+                print(row['state'], row['host'], row.get('check', ''),
+                      row.get('before') or '', '→' if 'check' in row else '', row.get('after') or '')
+            if not rows:
+                print('没有符合条件的变化')
+    if stamp and len(results) != len(kinds):
+        return 1
+    if not results:
+        print('未找到历史报告', file=sys.stderr)
+        return 1
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    for name in ('check', 'security', 'health', 'hosts', 'report', 'diff'):
+        cmd = sub.add_parser(name)
+        cmd.add_argument('--report-dir', type=Path, default=ROOT / 'reports')
+        if name in ('report', 'diff'):
+            cmd.add_argument('--kind', choices=KINDS)
+            cmd.add_argument('--json', action='store_true')
+        else:
+            target = cmd.add_mutually_exclusive_group()
+            target.add_argument('-i', '--inventory', type=Path)
+            target.add_argument('--host', type=ip_address, help='single IP without inventory')
+            cmd.add_argument('--group', help='inventory limit')
+            cmd.add_argument('-u', '--user')
+            cmd.add_argument('-e', '--extra-vars', action='append', default=[])
+        if name not in ('hosts', 'report'):
+            cmd.add_argument('--issues', action='store_true')
+    args = parser.parse_args()
+    root = args.report_dir.resolve()
+    if args.command in ('report', 'diff'):
+        return show(root, [args.kind] if args.kind else KINDS, args)
+
+    if args.host:
+        if args.group:
+            parser.error('--host cannot be combined with --group')
+        inventory = str(args.host) + ','
+    else:
+        if not args.inventory:
+            choices = [ROOT / 'inventory' / name for name in ('hosts.ini', 'host.ini')]
+            found = [p for p in choices if p.is_file()]
+            if len(found) != 1:
+                parser.error('请用 -i 指定清单或用 --host 指定 IP')
+            args.inventory = found[0]
+        inventory = str(args.inventory.resolve(strict=True))
+
+    kinds = KINDS if args.command in ('check', 'hosts') else [args.command]
+    tags = ','.join(kind + '_check' for kind in kinds)
+    command = ['ansible-playbook', '-i', inventory, str(ROOT / 'site.yml'), '--tags', tags]
+    if args.group:
+        command.extend(['--limit', args.group])
+    if args.user:
+        command.extend(['-u', args.user])
+    for value in args.extra_vars:
+        command.extend(['-e', value])
+    if args.command == 'hosts':
+        return subprocess.run(command + ['--list-hosts']).returncode
+
+    stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S_%f')
+    options = dict(report_dir=str(root), bootstrap_report_stamp=stamp)
+    if args.issues:
+        options.update(security_report_mode='issues', health_report_mode='issues')
+    result = subprocess.run(command + ['-e', json.dumps(options)])
+    if result.returncode:
+        return result.returncode
+    args.json = False
+    return show(root, kinds, args, stamp)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

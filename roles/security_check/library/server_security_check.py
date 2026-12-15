@@ -3,6 +3,7 @@
 from collections import Counter
 import glob
 import grp
+import hashlib
 import ipaddress
 import json
 import stat
@@ -59,10 +60,16 @@ def check_ssh(run, report, user, address, connection):
             report[prefix + key] = result
 
 
-def collect(run, user, address, connection):
+def collect(run, user, address, connection, baseline=None):
+    baseline = baseline or {}
+    units = ['auditd.service', 'fail2ban.service', 'apt-daily-upgrade.timer']
+    for unit in baseline.get('required_services') or []:
+        if not re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_@.-]*', unit):
+            raise ValueError('Invalid required service name')
+        units.append(unit if unit.endswith(('.timer', '.service')) else unit + '.service')
     report = {}
     check_ssh(run, report, user, address, connection)
-    for unit in ('auditd.service', 'fail2ban.service', 'apt-daily-upgrade.timer'):
+    for unit in dict.fromkeys(units):
         code, state = run(['systemctl', 'is-active', unit])
         if code == 0 and state == 'active':
             report[unit] = 'PASS: active'
@@ -78,6 +85,9 @@ def collect(run, user, address, connection):
         report['UFW'] = 'REVIEW: inactive, verify other firewall controls'
     else:
         report['UFW'] = 'UNKNOWN: verify host or cloud firewall'
+
+    if baseline.get('firewall_provider') == 'aws_security_group':
+        report['Network / AWS security group'] = 'UNKNOWN: verify AWS rules separately'
 
     code, setting = run(['apt-config', 'shell', 'AUTO', 'APT::Periodic::Unattended-Upgrade'])
     if code:
@@ -95,10 +105,11 @@ def review(items):
     return 'REVIEW: ' + ', '.join(items) if items else 'PASS: none found'
 
 
-def check_accounts(run, report):
+def check_accounts(run, report, baseline=None):
     code, data = run(['getent', '-s', 'files', 'passwd'])
     records = [line.split(':') for line in data.splitlines()]
-    if code or not records or any(len(row) != 7 for row in records):
+    accounts_ok = not code and records and all(len(row) == 7 for row in records)
+    if not accounts_ok:
         report['Accounts / UID 0'] = 'UNKNOWN: local account list unavailable'
     else:
         roots = sorted(row[0] for row in records if row[2] == '0')
@@ -123,7 +134,17 @@ def check_accounts(run, report):
             report[key] = 'UNKNOWN: group lookup failed'
         else:
             members = data.split(':')[3]
-            report[key] = 'REVIEW: confirm members ' + members if members else 'PASS: no listed members'
+            allowed = (baseline or {}).get('allowed_' + group + '_users')
+            if allowed is None:
+                report[key] = 'REVIEW: confirm members ' + members if members else 'PASS: no listed members'
+            elif not accounts_ok:
+                report[key] = 'UNKNOWN: cannot verify primary groups'
+            else:
+                users = set(filter(None, members.split(',')))
+                users.update(row[0] for row in records if row[3] == data.split(':')[2])
+                unexpected = sorted(users.difference(allowed))
+                report[key] = ('REVIEW: unexpected members ' + ', '.join(unexpected) if unexpected
+                               else 'PASS: approved members ' + (', '.join(sorted(users)) or 'none'))
 
 
 def check_files(report):
@@ -142,7 +163,7 @@ def check_files(report):
             report[key] = 'UNKNOWN: file or group unavailable'
 
 
-def check_listeners(run, report, ports):
+def check_listeners(run, report, ports, expected=None):
     code, data = run(['ss', '-H', '-lnt'])
     key = 'Network / wildcard TCP listeners'
     hits = []
@@ -152,8 +173,13 @@ def check_listeners(run, report, ports):
             code = 1
             continue
         host, _, port = fields[3].rpartition(':')
-        if host in ('*', '0.0.0.0', '[::]', '::') and port.isdigit() and int(port) in ports:
+        if host in ('*', '0.0.0.0', '[::]', '::') and port.isdigit() and (expected is not None or int(port) in ports):
             hits.append(port)
+    if expected is not None and not code:
+        unexpected = sorted(set(map(int, hits)).difference(expected))
+        report[key] = ('REVIEW: unexpected ports ' + ', '.join(map(str, unexpected)) if unexpected
+                       else 'PASS: within allowed ports, external access unverified')
+        return
     report[key] = 'UNKNOWN: ss unavailable or invalid output' if code else review(hits)
 
 
@@ -320,11 +346,30 @@ def check_login_history(run, report, params):
         if not rc and current and total else 'UNKNOWN: cannot verify sshd jail and ban counts')
 
 
+def policy_ids(baseline, ports):
+    """Compare policy changes without copying private allowlists to reports."""
+    expected = baseline.get('expected_ports')
+    rules = {
+        'Accounts / sudo group': baseline.get('allowed_sudo_users'),
+        'Accounts / docker group': baseline.get('allowed_docker_users'),
+        'Network / wildcard TCP listeners': (
+            ['watch', sorted(ports)] if expected is None else ['allow', sorted(expected)]),
+    }
+    return {key: hashlib.sha256(json.dumps(rule).encode()).hexdigest()
+            for key, rule in rules.items() if rule is not None}
+
+
 def main():
     module = AnsibleModule(
         argument_spec=dict(connection=dict(type='str', default=''),
                            login_user=dict(type='str', default=''),
                            client_ip=dict(type='str', default=''),
+                           baseline=dict(type='dict', default={}, options=dict(
+                               allowed_sudo_users=dict(type='list', elements='str'),
+                               allowed_docker_users=dict(type='list', elements='str'),
+                               expected_ports=dict(type='list', elements='int'),
+                               required_services=dict(type='list', elements='str'),
+                               firewall_provider=dict(type='str', choices=['ufw', 'aws_security_group']))),
                            ports=dict(type='list', elements='int', required=True),
                            allowed_ips=dict(type='list', elements='str', default=[]),
                            allowed_fingerprints=dict(type='list', elements='str', default=[]),
@@ -342,20 +387,24 @@ def main():
 
     try:
         user = module.params['login_user'] or os.environ.get('SUDO_USER', '')
-        report = collect(run, user, module.params['client_ip'], module.params['connection'])
+        baseline = module.params['baseline']
+        if any(not 1 <= port <= 65535 for port in baseline.get('expected_ports') or []):
+            raise ValueError('Expected ports must be between 1 and 65535')
+        report = collect(run, user, module.params['client_ip'], module.params['connection'], baseline)
         check_login_history(run, report, module.params)
     except ValueError as exc:
         module.fail_json(msg=str(exc))
-    check_accounts(run, report)
+    check_accounts(run, report, baseline)
     check_files(report)
-    check_listeners(run, report, module.params['ports'])
+    check_listeners(run, report, module.params['ports'], baseline.get('expected_ports'))
     check_updates(run, report)
     if module.params['docker']:
         check_docker(run, report)
     summary = {state: sum(v.startswith(state + ':') for v in report.values())
                for state in ('PASS', 'REVIEW', 'UNKNOWN')}
     findings = [key for key, value in report.items() if not value.startswith('PASS:')]
-    module.exit_json(changed=False, summary=summary, report=report, findings=findings)
+    module.exit_json(changed=False, summary=summary, report=report, findings=findings,
+                     policy_ids=policy_ids(baseline, module.params['ports']))
 
 
 if __name__ == '__main__':
