@@ -105,10 +105,27 @@ To **pin or upgrade to a specific Docker Engine version**, first run `apt-cache 
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --tags docker \
-  -e 'docker_apt_version=5:29.9.3-1~ubuntu.26.04~resolute'
+  -e 'docker_apt_version=5:29.10.2-1~ubuntu.26.04~resolute'
 ```
 
 The version above is **an example format**, not a guarantee that the package exists in the current repository. With a pinned version, only Docker Engine and Docker CLI are pinned; the containerd, Buildx and Compose packages are installed from the repo, but aren't proactively upgraded if already present. Leave `docker_apt_version` empty to keep already-installed versions unchanged on later runs. Note that `apt upgrade` run outside this playbook can still upgrade Docker unless you hold/pin its packages.
+
+**Single server without `hosts.ini`**
+
+Replace `192.0.2.10` with the server IP and `ubuntu` with your SSH username. Keep the **trailing comma** inside the quotes so Ansible treats the IP as a one-host inventory. Add `-K` if sudo requires a password.
+
+Install Docker or keep the installed version:
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags docker
+```
+
+Upgrade Engine and CLI on Ubuntu 26.04 after confirming the version with `apt-cache madison docker-ce`:
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags docker \
+  -e 'docker_apt_version=5:29.10.2-1~ubuntu.26.04~resolute'
+```
 
 Override the group membership list if needed:
 
