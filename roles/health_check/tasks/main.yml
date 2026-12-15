@@ -1,0 +1,25 @@
+---
+- name: Collect a local health snapshot
+  server_health_check:
+    cpu: "{{ health_check_cpu_percent }}"
+    memory: "{{ health_check_memory_percent }}"
+    swap: "{{ health_check_swap_percent }}"
+    disk: "{{ health_check_disk_percent }}"
+    inode: "{{ health_check_inode_percent }}"
+    mounts: "{{ health_check_mounts }}"
+    services: "{{ health_check_services }}"
+    certificates: "{{ health_check_certificates }}"
+    cert_days: "{{ health_check_cert_days }}"
+    docker: "{{ health_check_docker | string | lower }}"
+    nginx: "{{ health_check_nginx }}"
+    nginx_binary: "{{ nginx_prefix | default('/usr/local/nginx') }}/sbin/nginx"
+  register: health_check_result
+
+- name: Report health checks
+  ansible.builtin.include_role:
+    name: check_report
+  vars:
+    check_type: health
+    check_result: "{{ health_check_result }}"
+    check_report_dir: "{{ health_check_report_dir }}"
+    check_strict: "{{ health_check_strict }}"

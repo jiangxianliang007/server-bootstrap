@@ -1,0 +1,31 @@
+---
+# Run with ANSIBLE_ROLES_PATH=./roles ansible-playbook -i localhost, -c local tests/accounts.yml
+- name: Validate account guardrails without writing accounts or keys
+  hosts: localhost
+  gather_facts: false
+  check_mode: true
+  tasks:
+    - name: Reject requests targeting root
+      block:
+        - ansible.builtin.include_role:
+            name: users
+          vars:
+            managed_users: [{name: root}]
+        - ansible.builtin.fail:
+            msg: Unexpectedly accepted root
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.action == 'ansible.builtin.assert'
+
+    - name: Reject private key material
+      block:
+        - ansible.builtin.include_role:
+            name: ssh_keys
+          vars:
+            managed_ssh_keys:
+              - {user: deploy, key: '-----BEGIN OPENSSH PRIVATE KEY-----'}
+        - ansible.builtin.fail:
+            msg: Unexpectedly accepted private key material
+      rescue:
+        - ansible.builtin.assert:
+            that: ansible_failed_task.action == 'ansible.builtin.assert'

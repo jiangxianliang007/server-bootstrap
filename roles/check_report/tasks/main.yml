@@ -1,0 +1,34 @@
+---
+- name: Show check report for this host
+  ansible.builtin.debug:
+    var: check_result.report
+
+- name: Summarize checks
+  ansible.builtin.debug:
+    var: check_result.summary
+
+- name: Write combined reports on the control machine
+  when: check_report_dir | length > 0 and not ansible_check_mode
+  run_once: true
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Create the report directory
+      ansible.builtin.file:
+        path: "{{ check_report_dir }}"
+        state: directory
+
+    - name: Save JSON and HTML before enforcing strict mode
+      ansible.builtin.template:
+        src: "report.{{ item }}.j2"
+        dest: "{{ check_report_dir }}/{{ check_type }}.{{ item }}"
+        mode: "0600"
+      loop: [json, html]
+      diff: false
+
+- name: Require passing checks in strict mode
+  ansible.builtin.assert:
+    that: check_result.findings | length == 0
+    fail_msg: "{{ check_result.findings }}"
+    quiet: true
+  when: check_strict | bool

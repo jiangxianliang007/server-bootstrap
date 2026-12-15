@@ -1,6 +1,6 @@
 {
 {% for host in ansible_play_hosts_all | sort %}
-{% set result = hostvars[host].security_check_result | default({}) %}
+{% set result = hostvars[host][check_type ~ '_check_result'] | default({}) %}
   {{ host | to_json }}: {{ {'summary': result.summary, 'report': result.report} | to_nice_json if result.report is defined else '{"error":"No report available"}' }}{{ ',' if not loop.last else '' }}
 {% endfor %}
 }
