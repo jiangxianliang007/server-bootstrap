@@ -6,7 +6,7 @@
 docker_apt_version: ""
 
 # Defaults to the SSH login user. Override for additional users:
-# docker_users: [ubuntu, deploy]
+# docker_users: [ubuntu, ckb]
 docker_users: "{{ [ansible_user | default(ansible_ssh_user | default(ansible_facts['user_id']))] }}"
 docker_repository_url: https://download.docker.com/linux/ubuntu
 docker_apt_arch_map:
