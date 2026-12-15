@@ -15,6 +15,7 @@
     allowed_fingerprints: "{{ security_ssh_allowed_fingerprints }}"
     reset_threshold: "{{ security_ssh_reset_threshold }}"
     ports: "{{ security_check_ports }}"
+    baseline: "{{ security_baseline }}"
     docker: "{{ security_check_docker }}"
     login_user: "{{ security_check_user }}"
     client_ip: "{{ security_check_client_ip }}"

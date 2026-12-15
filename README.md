@@ -1,6 +1,24 @@
 # server-bootstrap
 
+[中文使用指南](README.zh-CN.md) · [Daily inspection skill](.agents/skills/daily-inspection/SKILL.md)
+
 Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Vector**, **Fail2Ban**, and **auditd**.
+
+## Inspection CLI
+
+Run `./bootstrap hosts` to preview the inventory, then `./bootstrap check --issues`
+to run both read-only checks. Use `health` or `security` for one kind. Select
+`--host 192.0.2.10 -u ubuntu` or `-i inventory/hosts.ini --group servers`.
+The CLI accepts a trusted private policy via `-e @../server-config/baseline.yml`.
+See the [baseline example](README.zh-CN.md#baseline) for the optional
+`security_baseline` keys. Approved groups and wildcard ports are allowlists,
+required units supplement default checks, and AWS rules remain unverified.
+
+`./bootstrap report` lists the latest paths per kind. `./bootstrap diff --issues`
+compares the two most recent runs per kind, including persistent findings.
+Both offline commands support `--kind security`, `--report-dir PATH` and `--json`.
+Use separate history roots for different inventories. The CLI expects timestamped
+reports. Use Ansible directly for console-only or flat directory output.
 
 ## Requirements
 

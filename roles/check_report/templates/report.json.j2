@@ -1,6 +1,7 @@
 {
 {% for host in ansible_play_hosts_all | sort %}
 {% set result = hostvars[host][check_type ~ '_check_result'] | default({}) %}
-  {{ host | to_json }}: {{ {'summary': result.summary, 'report': result.report, 'severity': (result.report | bootstrap_report_view('full')).severity} | to_nice_json if result.report is defined else '{"error":"No report available"}' }}{{ ',' if not loop.last else '' }}
+  {{ host | to_json }}: {{ {'summary': result.summary, 'report': result.report, 'severity': (result.report | bootstrap_report_view('full')).severity}
+    | combine({'policy_ids': result.policy_ids} if result.policy_ids is defined else {}) | to_nice_json if result.report is defined else '{"error":"No report available"}' }}{{ ',' if not loop.last else '' }}
 {% endfor %}
 }

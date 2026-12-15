@@ -2,3 +2,7 @@
 __pycache__/
 /health-reports/
 /reports/
+/inventory/host.ini
+/inventory/hosts.ini
+/inventory/host_vars/
+/inventory/group_vars/

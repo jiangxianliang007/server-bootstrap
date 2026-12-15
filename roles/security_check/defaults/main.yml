@@ -11,3 +11,4 @@ security_check_report_dir: ""
 security_ssh_allowed_ips: []
 security_ssh_allowed_fingerprints: []
 security_ssh_reset_threshold: 100
+security_baseline: {}
