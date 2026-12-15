@@ -1,6 +1,6 @@
 # server-bootstrap
 
-Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Vector** and **Fail2Ban**.
+Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheus node_exporter**, **Docker Engine**, **Nginx**, and optional **Vector**, **Fail2Ban**, and **auditd**.
 
 ## Requirements
 
@@ -233,3 +233,28 @@ sudo fail2ban-client status sshd
 Use the role for hosts that need additional protection from repeated SSH
 authentication failures. For EC2, restrict SSH ingress in the security group
 where possible. Setting `fail2ban_enabled=false` skips the role on that host.
+
+## auditd (Ubuntu and Debian with systemd)
+
+Use `--tags auditd` to install the distribution's Linux audit daemon, enable it at boot and verify that it is running. The target host needs kernel audit support. A normal playbook run skips this role.
+
+For one server, replace the IP and SSH user and keep the trailing comma.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags auditd
+```
+
+For hosts in an inventory, run:
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags auditd
+```
+
+The role uses the distribution defaults on first install and leaves existing configuration and audit rules in place. It does not add custom rules or restart a running daemon. Check the service, kernel audit status and active rules on the target host:
+
+```bash
+systemctl is-enabled auditd
+systemctl is-active auditd
+sudo auditctl -s
+sudo auditctl -l
+```
