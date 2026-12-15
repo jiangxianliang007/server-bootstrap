@@ -1,0 +1,15 @@
+[Unit]
+Description=Vector Service
+After=network-online.target docker.service
+
+[Service]
+User={{ vector_user }}
+Group={{ vector_group }}
+SupplementaryGroups=docker
+WorkingDirectory={{ vector_dir }}
+ExecStart={{ vector_dir }}/vector --config {{ vector_dir }}/vector.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

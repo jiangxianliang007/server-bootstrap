@@ -1,0 +1,130 @@
+---
+- name: Check Vector platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['system'] == 'Linux'
+      - ansible_facts['service_mgr'] == 'systemd'
+      - ansible_facts['architecture'] in vector_sha256
+
+- name: Ensure Vector service groups exist
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+  loop:
+    - "{{ vector_group }}"
+    - docker
+
+- name: Look up the Vector account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ vector_user }}"
+    fail_key: false
+
+- name: Create a non-login account only if missing
+  ansible.builtin.user:
+    name: "{{ vector_user }}"
+    group: "{{ vector_group }}"
+    shell: /usr/sbin/nologin
+    create_home: true
+    home: "/home/{{ vector_user }}"
+  when: ansible_facts.getent_passwd[vector_user] is none
+
+- name: Prepare Vector directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ vector_user }}"
+    group: "{{ vector_group }}"
+    mode: "0750"
+  loop:
+    - "{{ vector_dir }}"
+    - "{{ vector_dir }}/data"
+
+- name: Check for an existing Vector installation
+  ansible.builtin.stat:
+    path: "{{ vector_dir }}/vector"
+    get_checksum: false
+  register: vector_binary
+
+- name: Install Vector from the official GitHub release
+  when: not vector_binary.stat.exists
+  vars:
+    vector_target: "{{ ansible_facts['architecture'] }}-unknown-linux-gnu"
+  block:
+    - name: Create a temporary download directory
+      ansible.builtin.tempfile:
+        state: directory
+      register: vector_tmp
+
+    - name: Download and verify the Vector archive
+      ansible.builtin.get_url:
+        url: "https://github.com/vectordotdev/vector/releases/download/v{{ vector_version }}/vector-{{ vector_version }}-{{ vector_target }}.tar.gz"
+        dest: "{{ vector_tmp.path }}/vector.tar.gz"
+        checksum: "sha256:{{ vector_sha256[ansible_facts['architecture']] }}"
+        mode: "0600"
+
+    - name: Extract Vector
+      ansible.builtin.unarchive:
+        src: "{{ vector_tmp.path }}/vector.tar.gz"
+        dest: "{{ vector_tmp.path }}"
+        remote_src: true
+
+    - name: Install Vector executable
+      ansible.builtin.copy:
+        remote_src: true
+        src: "{{ vector_tmp.path }}/vector-{{ vector_target }}/bin/vector"
+        dest: "{{ vector_dir }}/vector"
+        owner: "{{ vector_user }}"
+        group: "{{ vector_group }}"
+        mode: "0755"
+  always:
+    - name: Clean up the release archive and extracted files
+      ansible.builtin.file:
+        path: "{{ vector_tmp.path }}"
+        state: absent
+      when: vector_tmp.path is defined
+
+- name: Create a local-only starter configuration if missing
+  ansible.builtin.template:
+    src: vector.yaml.j2
+    dest: "{{ vector_dir }}/vector.yaml"
+    force: false
+    owner: "{{ vector_user }}"
+    group: "{{ vector_group }}"
+    mode: "0640"
+  register: vector_config
+
+- name: Validate configuration with the service identity
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ vector_user }}"
+      - -g
+      - "{{ vector_group }}"
+      - -G
+      - docker
+      - --
+      - "{{ vector_dir }}/vector"
+      - validate
+      - --no-environment
+      - "{{ vector_dir }}/vector.yaml"
+    chdir: "{{ vector_dir }}"
+  changed_when: false
+
+- name: Install the Vector systemd unit
+  ansible.builtin.template:
+    src: vector.service.j2
+    dest: /etc/systemd/system/vector.service
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  register: vector_unit
+
+- name: Enable Vector and restart it only after installation changes
+  ansible.builtin.systemd_service:
+    name: vector.service
+    enabled: true
+    daemon_reload: "{{ vector_unit.changed }}"
+    state: "{{ 'restarted' if vector_unit.changed or vector_config.changed or not vector_binary.stat.exists else 'started' }}"

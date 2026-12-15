@@ -1,0 +1,8 @@
+---
+vector_user: ckb
+vector_group: "{{ vector_user }}"
+vector_dir: "/home/{{ vector_user }}/vector"
+vector_version: "0.64.0"
+vector_sha256:
+  x86_64: d84f6c3bf3faa3e07ab9af4149ebf68428ec062d197851078070a87d3895615b
+  aarch64: 608693a8282198e7949cda0b3ac4ed0a81442dfc38e0271e71f384f10351d2e2

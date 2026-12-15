@@ -9,6 +9,9 @@
     - role: docker
       tags: [docker]
 
+    - role: vector
+      tags: [never, vector]
+
     - role: nginx
       tags: [nginx]
 
