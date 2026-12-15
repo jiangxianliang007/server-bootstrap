@@ -21,16 +21,16 @@ Store host-specific variables outside this public repository, for example in `..
 
 ```yaml
 managed_users:
-  - name: deploy
+  - name: ckb
     shell: /bin/bash
     # groups: [sudo]  # optional, only for trusted administrators
 managed_ssh_keys:
-  - user: deploy
-    key: "{{ lookup('file', '/opt/ops/keys/deploy.pub') }}"
+  - user: ckb
+    key: "{{ lookup('file', '/opt/ops/keys/ckb.pub') }}"
     state: present
 ```
 
-Preview first. Remove `--check` to apply. If the account is new, check mode validates its public key and defers the file update until the real run.
+In this example, Ansible connects as `ubuntu` to create `ckb` and install its public key. Preview first. Remove `--check` to apply. If the account is new, check mode validates its public key and defers the file update until the real run.
 
 ```bash
 ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags users,ssh_keys \
@@ -142,7 +142,7 @@ Each host reports `PASS`, `REVIEW` (policy mismatch) or `UNKNOWN` (insufficient 
 | Monitoring | auditd and Fail2Ban services are active. Review audit rules and enabled jails separately. |
 | Automatic upgrades | apt-daily-upgrade.timer is active and APT periodic unattended upgrades are configured. Check update logs separately for successful installation. |
 
-The role reads on-disk OpenSSH settings with `sshd -T` and evaluates `Match` rules for root and the SSH user with `-C`. It uses the current SSH connection when available. Override the account and client source IP with `-e security_check_user=deploy -e security_check_client_ip=192.0.2.5`. Without a source IP, the report flags missing context and uses 192.0.2.1 for a sample. The host field uses the client IP. Other users, DNS names, addresses, daemon flags and pending reloads can produce different results.
+The role reads on-disk OpenSSH settings with `sshd -T` and evaluates `Match` rules for root and the SSH user with `-C`. It uses the current SSH connection when available. Override the account and client source IP with `-e security_check_user=ckb -e security_check_client_ip=192.0.2.5`. Without a source IP, the report flags missing context and uses 192.0.2.1 for a sample. The host field uses the client IP. Other users, DNS names, addresses, daemon flags and pending reloads can produce different results.
 
 Review keyboard-interactive authentication carefully if you use MFA. Before changing SSH policy, confirm that a separate non-root key login with sudo works and keep a recovery session open.
 
@@ -339,7 +339,7 @@ Override the group membership list if needed:
 
 ```bash
 ansible-playbook -i inventory/hosts.ini site.yml --tags docker \
-  -e '{"docker_users":["ubuntu","deploy"]}'
+  -e '{"docker_users":["ubuntu","ckb"]}'
 ```
 
 Check after deployment:
