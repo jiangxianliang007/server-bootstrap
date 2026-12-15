@@ -9,6 +9,29 @@ Reusable Ansible roles for bootstrapping Linux servers. Roles manage **Prometheu
 - Linux x86_64 (amd64) or aarch64 (arm64) hosts using systemd
 - Outbound HTTPS access to GitHub Releases on target hosts
 
+## Read-only security checks (Ubuntu and Debian)
+
+Use `--tags security_check` to run only the checks. A normal bootstrap skips them. The role requires sudo and makes no configuration changes, installs no packages and restarts no services.
+
+```bash
+ansible-playbook -i '192.0.2.10,' -u ubuntu site.yml --tags security_check
+ansible-playbook -i inventory/hosts.ini site.yml --tags security_check
+```
+
+Each host reports `PASS`, `REVIEW` (policy mismatch) or `UNKNOWN` (insufficient information). Add `-e security_check_strict=true` to fail after printing the report if any item needs review or is unknown.
+
+| Check | Expected result |
+| --- | --- |
+| Direct root SSH login | `PermitRootLogin no`. Both `prohibit-password` and `without-password` still permit keys. |
+| SSH authentication | `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitEmptyPasswords no`, `PubkeyAuthentication yes` for the login user and `StrictModes yes` |
+| Local firewall | UFW reports active. Review external firewalls, nftables or other controls separately. |
+| Monitoring | auditd and Fail2Ban services are active. Review audit rules and enabled jails separately. |
+| Automatic upgrades | apt-daily-upgrade.timer is active and APT periodic unattended upgrades are configured. Check update logs separately for successful installation. |
+
+The role reads on-disk OpenSSH settings with `sshd -T` and evaluates `Match` rules for root and the SSH user with `-C`. It uses the current SSH connection when available. Override the account and client source IP with `-e security_check_user=deploy -e security_check_client_ip=192.0.2.5`. Without a source IP, the report flags missing context and uses 192.0.2.1 for a sample. The host field uses the client IP. Other users, DNS names, addresses, daemon flags and pending reloads can produce different results.
+
+Review keyboard-interactive authentication carefully if you use MFA. Before changing SSH policy, confirm that a separate non-root key login with sudo works and keep a recovery session open.
+
 ## Layout
 
 ```text

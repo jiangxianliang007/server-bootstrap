@@ -1,0 +1,27 @@
+---
+# Read before sudo, which often strips SSH_CONNECTION.
+- name: Read the current SSH connection context
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  register: security_check_connection
+
+- name: Read SSH policy and local security controls
+  server_security_check:
+    connection: "{{ security_check_connection.stdout | default('') }}"
+    login_user: "{{ security_check_user }}"
+    client_ip: "{{ security_check_client_ip }}"
+  register: security_check_result
+
+- name: Show security report for this host
+  ansible.builtin.debug:
+    var: security_check_result.report
+
+- name: Require passing checks in strict mode
+  ansible.builtin.assert:
+    that: security_check_result.findings | length == 0
+    fail_msg: "{{ security_check_result.findings }}"
+    quiet: true
+  when: security_check_strict | bool

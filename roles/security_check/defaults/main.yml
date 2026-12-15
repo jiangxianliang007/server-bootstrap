@@ -1,0 +1,5 @@
+---
+security_check_strict: false
+security_check_user: "{{ ansible_user | default(ansible_ssh_user | default('')) }}"
+# Override when sudo strips SSH_CONNECTION or to test a specific Match Address.
+security_check_client_ip: ""
