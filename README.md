@@ -95,6 +95,33 @@ The role reads on-disk OpenSSH settings with `sshd -T` and evaluates `Match` rul
 
 Review keyboard-interactive authentication carefully if you use MFA. Before changing SSH policy, confirm that a separate non-root key login with sudo works and keep a recovery session open.
 
+### SSH login history and reboot diagnostics
+
+Run both reports from the controller with an optional private policy file:
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --tags health_check,security_check \
+  -e @../server-config/ssh-policy.yml \
+  -e "security_check_report_dir=$PWD/security-reports" \
+  -e "health_check_report_dir=$PWD/health-reports"
+```
+
+Example private variables (replace the documentation address and use a verified key):
+
+```yaml
+security_ssh_allowed_ips: ['192.0.2.10', '2001:db8:1234::/48']
+security_ssh_allowed_fingerprints: []
+security_ssh_reset_threshold: 100
+```
+
+Verify each fingerprint independently with `ssh-keygen -lf /path/to/admin.pub` and put the full `SHA256:...` value in the list. For different policies per host, keep the variables in private inventory host_vars or group_vars. Never copy a source IP or key into an allowlist solely because a login succeeded.
+
+- **security_check** summarizes accepted SSH logins over the last 24 hours by source IP, user, method and fingerprint. Both lists default to empty. Each configured list must match. The lists are independent across all users on that host. Unlisted sources, mismatched or missing required fingerprints and non-publickey logins trigger REVIEW. Public-key logins without either policy are UNKNOWN. Strict mode fails on UNKNOWN too.
+- The SSH query reads up to 10,000 recent journal records for sshd, sshd-session and sshd-auth. Missing records, truncation and unparsed entries produce UNKNOWN coverage. Retention and log levels can limit visibility. Connection resets have a separate count and are never attributed to a nearby login. The sshd jail's current and total ban counters come from Fail2Ban and use its own accounting period.
+- **health_check** groups up to 100 recent error-level journal messages. A sample consisting only of SSH peer resets below the threshold passes with the count shown. Other errors, truncation or reaching the threshold trigger REVIEW. The reboot marker includes the running kernel and distinct requesting packages when available. A requested reboot still requires an operator decision.
+
+The checks do not enforce an allowlist, ban addresses or reboot hosts. Keep console output and reports private. They can contain usernames, source addresses and public-key fingerprints. Raw journal messages and banned IP lists stay on the host.
+
 ### Extended checks and multi-host reports
 
 | Area | What to review |

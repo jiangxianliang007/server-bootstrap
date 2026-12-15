@@ -11,6 +11,9 @@
 - name: Read SSH policy and local security controls
   server_security_check:
     connection: "{{ security_check_connection.stdout | default('') }}"
+    allowed_ips: "{{ security_ssh_allowed_ips }}"
+    allowed_fingerprints: "{{ security_ssh_allowed_fingerprints }}"
+    reset_threshold: "{{ security_ssh_reset_threshold }}"
     ports: "{{ security_check_ports }}"
     docker: "{{ security_check_docker }}"
     login_user: "{{ security_check_user }}"

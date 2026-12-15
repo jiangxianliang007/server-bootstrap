@@ -7,3 +7,7 @@ security_check_ports: [2375, 3306, 5432, 6379, 8220, 9090, 9200, 27017]
 security_check_docker: true
 # Optional dedicated directory on the Ansible controller.
 security_check_report_dir: ""
+# Optional per-host policy. Empty lists leave the corresponding comparison disabled.
+security_ssh_allowed_ips: []
+security_ssh_allowed_fingerprints: []
+security_ssh_reset_threshold: 100
