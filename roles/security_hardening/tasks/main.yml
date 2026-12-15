@@ -1,0 +1,61 @@
+---
+- name: Require a supported platform for requested hardening
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: Security hardening requires Ubuntu or Debian with systemd.
+  when: >-
+    security_disable_root_login | bool or security_disable_password_login | bool or
+    security_enforce_ssh_limits | bool or security_fix_file_permissions | bool or
+    security_enable_auto_updates | bool
+
+- name: Harden SSH access
+  ansible.builtin.include_tasks: ssh.yml
+  when: >-
+    security_disable_root_login | bool or security_disable_password_login | bool or
+    security_enforce_ssh_limits | bool
+
+- name: Tighten account file permissions
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: file
+    follow: false
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/passwd, group: root, mode: 'u-xs,g-wxs,o-wxt'}
+    - {path: /etc/group, group: root, mode: 'u-xs,g-wxs,o-wxt'}
+    - {path: /etc/shadow, group: shadow, mode: 'u-xs,g-wxs,o-rwxt'}
+    - {path: /etc/gshadow, group: shadow, mode: 'u-xs,g-wxs,o-rwxt'}
+  when: security_fix_file_permissions | bool
+
+- name: Enable periodic unattended upgrades
+  when: security_enable_auto_updates | bool
+  block:
+    - name: Install unattended upgrades
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable daily package lists and unattended upgrades
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99server-bootstrap-periodic
+        content: |
+          APT::Periodic::Enable "1";
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+
+    - name: Start and enable APT timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [apt-daily.timer, apt-daily-upgrade.timer]

@@ -1,0 +1,123 @@
+---
+- name: Capture target settings before delegating to the controller
+  ansible.builtin.set_fact:
+    hardening_user: "{{ ansible_user | default(ansible_ssh_user | default('')) }}"
+    hardening_host: "{{ ansible_host | default(inventory_hostname) }}"
+    hardening_port: "{{ ansible_port | default(ansible_ssh_port | default(22)) }}"
+    hardening_key: "{{ ansible_private_key_file | default(ansible_ssh_private_key_file | default('')) }}"
+    hardening_files: "{{ snippets | selectattr('enabled') | list }}"
+  vars:
+    snippets:
+      - name: 00-server-bootstrap-root.conf
+        enabled: "{{ security_disable_root_login | bool }}"
+        text: |
+          PermitRootLogin no
+      - name: 00-server-bootstrap-password.conf
+        enabled: "{{ security_disable_password_login | bool }}"
+        text: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitEmptyPasswords no
+      - name: 00-server-bootstrap-limits.conf
+        enabled: "{{ security_enforce_ssh_limits | bool }}"
+        text: |
+          MaxAuthTries 3
+          LoginGraceTime 60
+
+- name: Require an explicit non-root SSH account and SSH transport
+  ansible.builtin.assert:
+    that:
+      - hardening_user is match('^[a-zA-Z_][a-zA-Z0-9_.-]*$')
+      - hardening_user != 'root'
+      - ansible_connection | default('ssh') in ['ssh', 'smart']
+      - hardening_host is match('^[a-zA-Z0-9_:.][a-zA-Z0-9_.:-]*$')
+    fail_msg: Use an explicit non-root SSH user and a direct host address.
+
+- name: Require a running SSH service before changing its policy
+  ansible.builtin.command: systemctl is-active ssh.service
+  check_mode: false
+  changed_when: false
+
+- name: Test current SSH configuration before any changes
+  ansible.builtin.command: /usr/sbin/sshd -t
+  check_mode: false
+  changed_when: false
+
+- name: Identify the target for the fresh connection check
+  ansible.builtin.command: cat /proc/sys/kernel/random/boot_id
+  register: hardening_boot
+  changed_when: false
+  check_mode: false
+
+- name: Test recovery access before changing SSH
+  ansible.builtin.include_tasks: probe.yml
+
+- name: Compare selected SSH snippets without changing them
+  ansible.builtin.copy:
+    dest: "/etc/ssh/sshd_config.d/{{ item.name }}"
+    content: "{{ item.text }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ hardening_files }}"
+  register: hardening_preview
+  check_mode: true
+
+- name: Check existing policy when no files need changing
+  ansible.builtin.include_tasks: verify.yml
+  when: not hardening_preview.changed
+
+- name: Safely deploy SSH changes
+  when: hardening_preview.changed and not ansible_check_mode
+  block:
+    - name: Generate a unique SSH transaction ID
+      ansible.builtin.command: cat /proc/sys/kernel/random/uuid
+      register: hardening_uuid
+      changed_when: false
+
+    - name: Record SSH backup location
+      ansible.builtin.set_fact:
+        hardening_id: "{{ hardening_uuid.stdout | replace('-', '') }}"
+        hardening_backup: "/var/backups/server-bootstrap-ssh/{{ hardening_uuid.stdout | replace('-', '') }}"
+
+    - name: Back up selected snippets and arm automatic rollback
+      ansible.builtin.script: >-
+        ssh-transaction prepare {{ hardening_id }} {{ hardening_files | map(attribute='name') | join(' ') }}
+      args:
+        executable: /bin/bash
+
+    - name: Apply and confirm the new settings
+      block:
+        - name: Stage new snippets in the transaction directory
+          ansible.builtin.copy:
+            dest: "{{ hardening_backup }}/new-{{ item.name }}"
+            content: "{{ item.text }}"
+            mode: "0600"
+          loop: "{{ hardening_files }}"
+
+        - name: Apply snippets while rollback is armed and validate syntax
+          ansible.builtin.command: "/bin/bash {{ hardening_backup }}/transaction apply {{ hardening_id }}"
+          changed_when: true
+
+        - name: Validate effective SSH policy before reload
+          ansible.builtin.include_tasks: verify.yml
+
+        - name: Reload SSH without restarting the service
+          ansible.builtin.systemd_service:
+            name: ssh.service
+            state: reloaded
+
+        - name: Confirm a fresh key login still works after reload
+          ansible.builtin.include_tasks: probe.yml
+
+        - name: Cancel rollback after successful verification
+          ansible.builtin.command: "/bin/bash {{ hardening_backup }}/transaction commit {{ hardening_id }}"
+          changed_when: true
+      rescue:
+        - name: Restore previous SSH snippets and reload
+          ansible.builtin.command: "/bin/bash {{ hardening_backup }}/transaction rollback {{ hardening_id }}"
+          changed_when: true
+
+        - name: Report failed SSH hardening
+          ansible.builtin.fail:
+            msg: "SSH validation or deployment failed. Rollback requested. Backup in {{ hardening_backup }}."

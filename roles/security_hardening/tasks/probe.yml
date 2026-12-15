@@ -1,0 +1,27 @@
+---
+- name: Verify fresh non-root public-key login and non-interactive sudo
+  delegate_to: localhost
+  become: false
+  ansible.builtin.command:
+    argv: >-
+      {{ ['ssh', '-n', '-T', '-o', 'BatchMode=yes', '-o', 'ControlPath=none',
+          '-o', 'StrictHostKeyChecking=yes', '-o', 'PreferredAuthentications=publickey',
+          '-o', 'ConnectTimeout=10', '-o', 'ConnectionAttempts=1',
+          '-l', hardening_user, '-p', hardening_port | string]
+         + (['-i', hardening_key] if hardening_key else [])
+         + ['--', hardening_host, 'id -un && id -u && sudo -n id -u && printenv SSH_CONNECTION && cat /proc/sys/kernel/random/boot_id'] }}
+  register: hardening_probe
+  check_mode: false
+  changed_when: false
+  timeout: 30
+
+- name: Verify the login identity, sudo result and SSH connection
+  ansible.builtin.assert:
+    that:
+      - hardening_probe.stdout_lines | length == 5
+      - hardening_probe.stdout_lines[4] == hardening_boot.stdout
+      - hardening_probe.stdout_lines[0] == hardening_user
+      - hardening_probe.stdout_lines[1] | int > 0
+      - hardening_probe.stdout_lines[2] == '0'
+      - hardening_probe.stdout_lines[3].split() | length == 4
+    fail_msg: A separate non-root public-key connection with passwordless sudo is required.

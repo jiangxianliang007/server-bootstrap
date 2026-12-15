@@ -1,0 +1,61 @@
+#!/bin/bash
+# Called as root. A host-local timer can restore SSH even if Ansible disconnects.
+set -euo pipefail
+umask 077
+base=/var/backups/server-bootstrap-ssh
+conf=/etc/ssh/sshd_config.d
+action=$1
+token=$2
+shift 2
+[[ $token =~ ^[a-f0-9]{32}$ ]]
+dir=$base/$token
+unit=server-bootstrap-ssh-$token
+mkdir -p "$base"
+exec 9>"$base/lock"
+flock -x 9
+case "$action" in
+  prepare)
+    [[ ! -e $base/pending ]] || { echo "SSH transaction already pending" >&2; exit 1; }
+    mkdir "$dir"
+    cp "$0" "$dir/transaction"
+    for file in "$@"; do
+      [[ $file =~ ^00-server-bootstrap-(root|password|limits)\.conf$ ]]
+      [[ ! -L $conf/$file ]]
+      if [[ -e $conf/$file ]]; then
+        cp -a "$conf/$file" "$dir/$file"
+      fi
+      echo "$file" >> "$dir/manifest"
+    done
+    systemd-run --quiet --on-active=5min --timer-property=AccuracySec=1s \
+      --unit="$unit" /bin/bash "$dir/transaction" rollback "$token"
+    echo "$token" > "$base/pending"
+    ;;
+  apply)
+    [[ $(cat "$base/pending") == "$token" ]]
+    while read -r file; do
+      install -o root -g root -m 0644 "$dir/new-$file" "$conf/$file"
+    done < "$dir/manifest"
+    /usr/sbin/sshd -t
+    ;;
+  rollback|commit)
+    if [[ ! -f $base/pending || $(cat "$base/pending") != "$token" ]]; then
+      [[ $action == rollback ]] && exit 0
+      echo "SSH rollback already ran or transaction missing" >&2
+      exit 1
+    fi
+    if [[ $action == rollback ]]; then
+      while read -r file; do
+        if [[ -f $dir/$file ]]; then
+          cp -a "$dir/$file" "$conf/$file"
+        else
+          rm -f -- "$conf/$file"
+        fi
+      done < "$dir/manifest"
+      /usr/sbin/sshd -t
+      systemctl reload ssh.service
+    fi
+    mv "$base/pending" "$dir/$action"
+    systemctl stop "$unit.timer" || true
+    ;;
+  *) exit 2 ;;
+esac
