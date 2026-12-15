@@ -1,5 +1,7 @@
 #!/usr/bin/python
 """Local Linux health snapshot. Do not return raw logs or container configuration."""
+from collections import Counter
+import json
 import os
 import re
 import subprocess
@@ -99,6 +101,55 @@ def docker_status(report):
         report[label] = ('PASS' if ok else 'REVIEW') + f': {state}, health={health}, restarts={restarts}'
 
 
+
+def journal_summary(data, reset_threshold=100):
+    """Return counts only. Avoid including message text or service arguments."""
+    lines = data.splitlines()
+    groups = Counter()
+    for line in lines[-100:]:
+        try:
+            row = json.loads(line)
+            comm = row.get('_COMM', '')
+            msg = row.get('MESSAGE')
+            if not isinstance(msg, str):
+                raise ValueError
+            if (comm in ('sshd', 'sshd-session', 'sshd-auth')
+                    and msg.endswith('Connection reset by peer') and row.get('PRIORITY') == '3'):
+                label = 'SSH reset'
+            elif 'I/O error' in msg or 'Read-only file system' in msg:
+                label = 'storage error'
+            elif 'Out of memory:' in msg or 'oom-kill:' in msg:
+                label = 'OOM'
+            elif comm in ('sshd', 'sshd-session', 'sshd-auth'):
+                label = 'other SSH error'
+            elif comm == 'systemd':
+                label = 'systemd error'
+            else:
+                label = 'other error'
+        except (ValueError, AttributeError):
+            label = 'unparsed'
+        groups[label] += 1
+    if not groups:
+        return 'PASS: none'
+    clipped = len(lines) > 100
+    review = clipped or set(groups) != {'SSH reset'} or groups['SSH reset'] >= reset_threshold
+    status = 'REVIEW' if review else 'PASS'
+    detail = ', '.join(f'{label}={n}' for label, n in groups.most_common())
+    return f'{status}: {"last 100, truncated" if clipped else len(lines)} records, {detail}'
+
+
+def reboot_reason():
+    if not Path('/run/reboot-required').exists():
+        return 'PASS: none'
+    try:
+        names = Path('/run/reboot-required.pkgs').read_text().splitlines()
+    except (OSError, UnicodeError):
+        names = []
+    packages = sorted({name for name in names if re.fullmatch(r'[a-z0-9][a-z0-9+.:_-]*', name)})
+    return (f'REVIEW: reboot requested, running kernel {os.uname().release}, '
+            f'packages: {", ".join(packages) or "unavailable"}')
+
+
 def system_checks(report, p):
     rc, failed = run('systemctl', 'list-units', '--failed', '--plain', '--no-legend', '--no-pager')
     report['Failed units'] = ('UNKNOWN: systemd unavailable' if rc else
@@ -112,10 +163,9 @@ def system_checks(report, p):
     report['Time sync'] = ('UNKNOWN: no status' if rc or sync not in ('yes', 'no') else
                            'PASS: synchronized' if sync == 'yes' else 'REVIEW: unsynchronized')
     rc, logs = run('journalctl', '--since=-24h', '--priority=err', '--no-pager', '--quiet',
-                   '--lines=100', '--output=json', '--output-fields=PRIORITY')
-    count = len(logs.splitlines())
-    report['Journal errors (24h)'] = ('UNKNOWN: journal unavailable' if rc else
-                                      f'REVIEW: {count} records (capped at 100)' if count else 'PASS: none')
+                   '--lines=101', '--output=json', '--output-fields=PRIORITY,_COMM,MESSAGE')
+    report['Journal errors (24h)'] = 'UNKNOWN: journal unavailable' if rc else journal_summary(
+        logs, p.get('reset_threshold', 100))
     rc, oom = run('journalctl', '--since=-24h', '--dmesg', '--no-pager', '--quiet',
                   '--lines=1', '--grep=Out of memory:|oom-kill:|Killed process', '--output=cat')
     report['Kernel OOM (current boot, 24h)'] = ('REVIEW: OOM event found' if oom else
@@ -126,8 +176,7 @@ def system_checks(report, p):
     if rc or not recent:
         report['Journal errors (24h)'] = 'UNKNOWN: no readable journal'
         report['Kernel OOM (current boot, 24h)'] = 'UNKNOWN: no readable journal'
-    report['Reboot marker'] = ('REVIEW: reboot requested' if os.path.exists('/run/reboot-required')
-                               else 'PASS: none')
+    report['Reboot marker'] = reboot_reason()
     if p['nginx']:
         rc, _ = run(p['nginx_binary'], '-t')
         report['Nginx configuration'] = ('UNKNOWN: binary unavailable' if rc == 127 else
@@ -145,10 +194,13 @@ def main():
     spec = {name: dict(type='int', required=True) for name in ('cpu', 'memory', 'swap', 'disk', 'inode', 'cert_days')}
     spec.update({name: dict(type='list', elements='str', required=True)
                  for name in ('mounts', 'services', 'certificates')})
-    spec.update(docker=dict(choices=['auto', 'true', 'false']), nginx=dict(type='bool'),
+    spec.update(reset_threshold=dict(type='int', default=100),
+                docker=dict(choices=['auto', 'true', 'false']), nginx=dict(type='bool'),
                 nginx_binary=dict(type='path'))
     module = AnsibleModule(argument_spec=spec, supports_check_mode=True)
     p = module.params
+    if p['reset_threshold'] < 1:
+        module.fail_json(msg='SSH reset threshold must be positive')
     if p['cert_days'] < 0 or any(not 0 < p[name] <= 100 for name in ('cpu', 'memory', 'swap', 'disk', 'inode')):
         module.fail_json(msg='Use thresholds from 1 to 100 and non-negative certificate days.')
     report = {}

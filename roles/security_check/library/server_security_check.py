@@ -1,5 +1,6 @@
 #!/usr/bin/python
 """Read-only checks for Debian/Ubuntu hosts. Return only selected settings."""
+from collections import Counter
 import glob
 import grp
 import ipaddress
@@ -225,12 +226,109 @@ def check_docker(run, report):
         report['Docker / running containers'] = 'UNKNOWN: could not inspect ' + ', '.join(incomplete)
 
 
+
+ACCEPTED = re.compile(
+    r'^Accepted ([\w/.-]+) for ([\w.@+-]+) from ([0-9a-fA-F:.]+) port \d+ ssh2(?:$|: (.*))')
+FINGERPRINT = re.compile(r'(?<!\S)SHA256:[A-Za-z0-9+/]{43}(?!\S)')
+SSH_LIMIT = 10000
+
+
+def login_summary(report, lines, networks, trusted, reset_threshold):
+    """Classify successful authentications, never correlating resets by timestamp."""
+    entries = Counter()
+    sources = Counter()
+    resets = malformed = accepted = 0
+    clipped = len(lines) > SSH_LIMIT
+    for line in lines[-SSH_LIMIT:]:
+        try:
+            msg = json.loads(line)['MESSAGE']
+            if not isinstance(msg, str):
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            malformed += 1
+            continue
+        if msg.endswith('Connection reset by peer'):
+            resets += 1
+        if not msg.startswith('Accepted '):
+            continue
+        accepted += 1
+        match = ACCEPTED.fullmatch(msg)
+        if not match:
+            malformed += 1
+            continue
+        method, user, source, detail = match.groups()
+        try:
+            ip = ipaddress.ip_address(source)
+        except ValueError:
+            malformed += 1
+            continue
+        # A certificate issuer's fingerprint cannot substitute for the login key.
+        found = FINGERPRINT.search((detail or '').split(' CA ')[0]) if method == 'publickey' else None
+        fp = found.group() if found else ''
+        reasons = []
+        if networks and not any(ip in net for net in networks):
+            reasons.append('IP outside policy')
+        if trusted and fp not in trusted:
+            reasons.append('unlisted fingerprint' if fp else 'no verified fingerprint')
+        if method != 'publickey':
+            reasons.append('non-publickey login')
+        sources[str(ip)] += 1
+        entries[(user, str(ip), method, fp, tuple(reasons))] += 1
+
+    status = 'UNKNOWN' if malformed or clipped else 'PASS'
+    if any(entry[-1] for entry in entries):
+        status = 'REVIEW'
+    elif accepted and not (networks or trusted):
+        status = 'UNKNOWN'
+    policy = ', '.join(name for name, enabled in [('IP', networks), ('fingerprint', trusted)] if enabled)
+    report['SSH accepted (24h)'] = f'{status}: {accepted} successful, policy: {policy or "not configured"}'
+    if sources:
+        report['SSH source totals (24h)'] = status + ': ' + ', '.join(
+            f'{addr}={n}' for addr, n in sources.most_common())
+    if malformed or clipped:
+        report['SSH journal coverage'] = (f'UNKNOWN: last {min(len(lines), SSH_LIMIT)} SSH records, '
+                                          f'truncated={clipped}, unparsed={malformed}')
+    reset_state = 'REVIEW' if resets >= reset_threshold else 'UNKNOWN' if clipped or malformed else 'PASS'
+    report['SSH resets (24h)'] = f'{reset_state}: {resets} connection resets (threshold {reset_threshold})'
+    for (user, ip, method, fp, reasons), count in entries.items():
+        key = f'SSH login / {user} / {ip} / {method} / {fp or "no fingerprint"}'
+        result = 'REVIEW' if reasons else 'PASS' if networks or trusted else 'UNKNOWN'
+        note = ', '.join(reasons) if reasons else ('policy matched' if networks or trusted else 'no allowlist')
+        report[key] = f'{result}: {count} successful, {note}'
+
+
+def check_login_history(run, report, params):
+    networks = [ipaddress.ip_network(ip, strict=True) for ip in params['allowed_ips']]
+    trusted = set(params['allowed_fingerprints'])
+    if any(not FINGERPRINT.fullmatch(fp) for fp in trusted):
+        raise ValueError('Expected OpenSSH SHA256 public key fingerprints')
+    if params['reset_threshold'] < 1:
+        raise ValueError('SSH reset threshold must be positive')
+    rc, data = run(['journalctl', '--quiet', '--no-pager', '--since=-24h',
+                    '--lines=' + str(SSH_LIMIT + 1), '--output=json', '--output-fields=MESSAGE',
+                    '_COMM=sshd', '_COMM=sshd-session', '_COMM=sshd-auth'])
+    if rc or not data:
+        report['SSH journal coverage'] = 'UNKNOWN: no readable SSH records in the last 24 hours'
+    else:
+        login_summary(report, data.splitlines(), networks, trusted, params['reset_threshold'])
+
+    rc, output = run(['fail2ban-client', 'status', 'sshd'])
+    current = re.search(r'Currently banned:\s*(\d+)', output)
+    total = re.search(r'Total banned:\s*(\d+)', output)
+    report['Fail2Ban / sshd jail'] = (
+        f'PASS: active, currently banned={current[1]}, jail total={total[1]}'
+        if not rc and current and total else 'UNKNOWN: cannot verify sshd jail and ban counts')
+
+
 def main():
     module = AnsibleModule(
         argument_spec=dict(connection=dict(type='str', default=''),
                            login_user=dict(type='str', default=''),
                            client_ip=dict(type='str', default=''),
                            ports=dict(type='list', elements='int', required=True),
+                           allowed_ips=dict(type='list', elements='str', default=[]),
+                           allowed_fingerprints=dict(type='list', elements='str', default=[]),
+                           reset_threshold=dict(type='int', default=100),
                            docker=dict(type='bool', default=True)),
         supports_check_mode=True,
     )
@@ -245,6 +343,7 @@ def main():
     try:
         user = module.params['login_user'] or os.environ.get('SUDO_USER', '')
         report = collect(run, user, module.params['client_ip'], module.params['connection'])
+        check_login_history(run, report, module.params)
     except ValueError as exc:
         module.fail_json(msg=str(exc))
     check_accounts(run, report)

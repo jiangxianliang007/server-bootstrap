@@ -1,6 +1,7 @@
 ---
 - name: Collect a local health snapshot
   server_health_check:
+    reset_threshold: "{{ security_ssh_reset_threshold | default(100) }}"
     cpu: "{{ health_check_cpu_percent }}"
     memory: "{{ health_check_memory_percent }}"
     swap: "{{ health_check_swap_percent }}"
